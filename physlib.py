@@ -33,6 +33,8 @@ UNITS = {
     "W": dim(M=1, L=2, T=-3), "C": dim(I=1, T=1), "V": dim(M=1, L=2, T=-3, I=-1), "Ohm": dim(M=1, L=2, T=-3, I=-2),
     "Pa": dim(M=1, L=-1, T=-2), "m^3": dim(L=3), "m^2": dim(L=2), "kg/m^3": dim(M=1, L=-3), "Hz": dim(T=-1),
     "kg*m/s": dim(M=1, L=1, T=-1), "N/m": dim(M=1, T=-2), "J/(kg*K)": dim(L=2, T=-2, Th=-1), "rad": dim(),
+    "Fd": dim(M=-1, L=-2, T=4, I=2), "mol/m^3": dim(N=1, L=-3), "kg/mol": dim(M=1, N=-1), "Ohm*m": dim(M=1, L=3, T=-3, I=-2),
+    "J/kg": dim(L=2, T=-2), "N*s": dim(M=1, L=1, T=-1),
 }
 
 # symbol: (beskrivelse, enhet, (lo, hi) for generering og rotsøk)
@@ -52,10 +54,35 @@ VARS = {
     "ks": ("the spring constant", "N/m", (0.1, 1e5)), "xs": ("the spring extension", "m", (0.001, 10)), "Es": ("the elastic energy", "J", (1e-4, 1e5)),
     "Ar": ("the area", "m^2", (1e-4, 1e3)), "Qh": ("the heat", "J", (0.1, 1e8)), "ch": ("the specific heat capacity", "J/(kg*K)", (100, 5000)),
     "dT": ("the temperature change", "K", (0.1, 500)),
+    # geometri
+    "rad_c": ("the radius", "m", (0.01, 100)), "Acirc": ("the circle area", "m^2", (1e-4, 3e4)), "circ": ("the circumference", "m", (0.05, 700)),
+    "Vsph": ("the sphere volume", "m^3", (1e-6, 4e6)), "hcyl": ("the cylinder height", "m", (0.01, 100)), "Vcyl": ("the cylinder volume", "m^3", (1e-6, 3e6)),
+    # kjemi
+    "Mm": ("the molar mass", "kg/mol", (0.001, 0.5)), "conc": ("the concentration", "mol/m^3", (0.01, 2e4)),
+    "c1": ("the initial concentration", "mol/m^3", (0.01, 2e4)), "V1": ("the initial volume", "m^3", (1e-6, 10)),
+    "c2": ("the final concentration", "mol/m^3", (0.01, 2e4)), "V2": ("the final volume", "m^3", (1e-6, 10)),
+    # elektrisitet
+    "Cap": ("the capacitance", "Fd", (1e-12, 1)), "Ecap": ("the stored capacitor energy", "J", (1e-9, 1e4)),
+    "rho_e": ("the resistivity", "Ohm*m", (1e-8, 1e3)), "Lw": ("the wire length", "m", (0.01, 1e4)), "Aw": ("the wire cross-section area", "m^2", (1e-9, 1e-2)),
+    # optikk og bølger
+    "n1": ("the first refractive index", "1", (1.0, 2.5)), "n2": ("the second refractive index", "1", (1.0, 2.5)),
+    "th1": ("the angle of incidence", "rad", (0.01, 1.5), {"periodic": True}), "th2": ("the angle of refraction", "rad", (0.01, 1.5), {"periodic": True}),
+    "fl": ("the focal length", "m", (0.01, 10)), "do": ("the object distance", "m", (0.02, 100)), "di": ("the image distance", "m", (0.02, 100)),
+    "Eph": ("the photon energy", "J", (1e-21, 1e-15)), "nu": ("the photon frequency", "Hz", (1e12, 1e19)),
+    # mekanikk
+    "Rng": ("the horizontal range", "m", (0.1, 1e4)), "th": ("the launch angle", "rad", (0.02, 1.55), {"periodic": True}),
+    "Jimp": ("the impulse", "N*s", (0.01, 1e5)), "Fb": ("the buoyant force", "N", (0.01, 1e6)), "hd": ("the depth", "m", (0.01, 1e4)),
+    "pdep": ("the pressure from the fluid", "Pa", (1, 1e8)), "Torb": ("the orbital period", "s", (1e3, 1e10)),
+    "Rorb": ("the orbital radius", "m", (1e6, 1e13)), "Mc": ("the central mass", "kg", (1e20, 1e31)),
+    "vs": ("the velocity (signed)", "m/s", (0.01, 1e3), {"signed": True}),
+    # termo
+    "Lh": ("the latent heat", "J/kg", (1e4, 3e6)), "Prad": ("the radiated power", "W", (1e-3, 1e12)),
 }
-CONST = {"g": (9.81, "m/s^2"), "ke": (8.9875517923e9, None), "G": (6.674e-11, None), "Rg": (8.314, None), "pi": (math.pi, "1")}
+CONST = {"g": (9.81, "m/s^2"), "ke": (8.9875517923e9, None), "G": (6.674e-11, None), "Rg": (8.314, None), "pi": (math.pi, "1"),
+         "hP": (6.62607015e-34, None), "sigma": (5.670374419e-8, None)}
 CONST_DIM = {"g": UNITS["m/s^2"], "ke": dim(M=1, L=3, T=-4, I=-2), "G": dim(M=-1, L=3, T=-2),
-             "Rg": dim(M=1, L=2, T=-2, Th=-1, N=-1), "pi": dim()}
+             "Rg": dim(M=1, L=2, T=-2, Th=-1, N=-1), "pi": dim(), "hP": dim(M=1, L=2, T=-1),
+             "sigma": dim(M=1, T=-3, Th=-4)}
 
 LAWS = {  # navn: likning — ALT fysikkinnhold ligger her, som data
     "newton2": "F = m * a", "weight": "W = m * g", "kinetic": "K = 0.5 * m * v**2", "potential": "U = m * g * h",
@@ -65,6 +92,21 @@ LAWS = {  # navn: likning — ALT fysikkinnhold ligger her, som data
     "ideal_gas": "pr * Vol = n * Rg * Tk", "density": "rho = m / Vol", "pendulum": "Tp = 2 * pi * sqrt(Lp / g)",
     "frequency": "f = 1 / Tp", "wave": "cw = f * lam", "centripetal": "ac = v**2 / r", "hooke": "F = ks * xs",
     "spring_energy": "Es = 0.5 * ks * xs**2", "pressure": "pr = F / Ar", "heat": "Qh = m * ch * dT",
+    # geometri
+    "circle_area": "Acirc = pi * rad_c**2", "circumference": "circ = 2 * pi * rad_c", "sphere_volume": "Vsph = 4 / 3 * pi * rad_c**3",
+    "cylinder_volume": "Vcyl = pi * rad_c**2 * hcyl",
+    # kjemi
+    "moles": "n = m / Mm", "concentration": "conc = n / Vol", "dilution": "c1 * V1 = c2 * V2",
+    # elektrisitet
+    "capacitor": "Q = Cap * Vv", "capacitor_energy": "Ecap = 0.5 * Cap * Vv**2", "resistivity": "R = rho_e * Lw / Aw",
+    # optikk
+    "snell": "n1 * sin(th1) = n2 * sin(th2)", "thin_lens": "1 / fl = 1 / do + 1 / di", "photon": "Eph = hP * nu",
+    # mekanikk
+    "projectile_range": "Rng = v0**2 * sin(2 * th) / g", "impulse": "Jimp = F * t", "buoyancy": "Fb = rho * g * Vol",
+    "hydrostatic": "pdep = rho * g * hd", "kepler": "Torb**2 = 4 * pi**2 * Rorb**3 / (G * Mc)",
+    "signed_motion": "vs**2 = v0**2 + 2 * a * d",
+    # termo
+    "latent": "Qh = m * Lh", "stefan_boltzmann": "Prad = sigma * Ar * Tk**4",
 }
 
 
@@ -132,8 +174,14 @@ class Law:
     def roots(self, u, env, n=4000):
         """Alle røtter for variabel u i dens område: log-gitter, fortegnsskifte, bisection + Newton-polering."""
         lo, hi = VARS[u][2]
-        lo, hi = lo / 100, hi * 100
-        xs = [lo * (hi / lo) ** (i / (n - 1)) for i in range(n)]
+        flags = VARS[u][3] if len(VARS[u]) > 3 else {}
+        if flags.get("periodic"):
+            xs = [lo + (hi - lo) * i / (n - 1) for i in range(n)]
+        else:
+            lo, hi = lo / 100, hi * 100
+            xs = [lo * (hi / lo) ** (i / (n - 1)) for i in range(n)]
+        if flags.get("signed"):
+            xs = [-x for x in reversed(xs)] + xs
 
         def g(x):
             e = dict(env); e[u] = x
@@ -155,7 +203,7 @@ class Law:
                         a, ga = mid, gm
                     else:
                         b = mid
-                    if b - a <= 1e-15 * b:
+                    if abs(b - a) <= 1e-15 * max(abs(a), abs(b)):
                         break
                 out.append(0.5 * (a + b))
             prev = (x, gx)
@@ -196,32 +244,49 @@ def putback(law, edited, res):
 
 
 # ----------------------------------------------------------------------------- generisk kjede-løser og validator
-def solve(known, target, laws=None):
-    """Propagering: bruk en lov med nøyaktig én ukjent til målet er kjent. Returnerer verdi og stegene."""
+def solve(known, target, laws=None, branches=None, rng=None):
+    """Propagering: bruk en lov med nøyaktig én ukjent til målet er kjent. Flere røtter krever en gren:
+    fra `branches` (residualen, gitt i oppgaveteksten), eller trukket med `rng` (generatoren) og lagt i `branches`."""
     laws = laws or list(LIB.values())
+    branches = {} if branches is None else branches
     env, steps = dict(known), []
     while target not in env:
         for L in laws:
             unk = [v for v in L.vars if v not in env]
             if len(unk) == 1 and L not in [s[0] for s in steps]:
-                rs = L.roots(unk[0], env)
-                if len(rs) == 1:
-                    env[unk[0]] = rs[0]; steps.append((L, unk[0])); break
+                u = unk[0]
+                rs = L.roots(u, env)
+                if len(rs) > 1 and u not in branches and rng is not None:
+                    branches[u] = rng.randrange(len(rs))
+                if len(rs) == 1 or (rs and u in branches and branches[u] < len(rs)):
+                    env[u] = rs[0] if len(rs) == 1 else rs[branches[u]]; steps.append((L, u)); break
         else:
             return None, steps
     return env[target], steps
 
 
-def validate(known, target, answer, steps, tol=2e-3):
-    """Uten fasit: kjør stegene med svaret satt inn og sjekk at hver lov holder (relativ toleranse)."""
+def validate(known, target, answer, steps, tol=2e-3, branches=None):
+    """Uten fasit: kjør stegene med svaret satt inn og sjekk at hver lov holder (relativ toleranse),
+    og at svaret ligger på grenen oppgaven ba om (residualen)."""
+    branches = branches or {}
     env = dict(known)
     for L, u in steps[:-1]:
-        env[u] = solve(env, u, [L])[0]
-    env[target] = answer
+        env[u] = solve(env, u, [L], branches)[0]
     L, u = steps[-1]
     if u != target:
         return False
+    if target in branches:
+        rs = L.roots(u, env)
+        if not rs or min(range(len(rs)), key=lambda i: abs(rs[i] - answer)) != branches[target]:
+            return False
+    env[target] = answer
     return abs(L.resid(env)) <= tol
+
+
+def branch_text(u, idx, val):
+    if len(VARS[u]) > 3 and VARS[u][3].get("signed"):
+        return f" {VARS[u][0][0].upper() + VARS[u][0][1:]} is {'negative' if val < 0 else 'positive'}."
+    return f" For {VARS[u][0]}, take the {['smallest', 'second smallest', 'third smallest'][idx] if idx < 3 else f'#{idx + 1}'} solution."
 
 
 # ----------------------------------------------------------------------------- oppgavegenerator
@@ -251,21 +316,24 @@ def make_problem(rng, max_steps=3):
             continue
         target = rng.choice(tcands)
         given = {v: nice(*VARS[v][2], rng) for v in sorted(vars_ - {target} - set(links))}
-        val, steps = solve(given, target, chain)
+        branches = {}
+        val, steps = solve(given, target, chain, branches, rng)
         if val is None or len(steps) != len(chain) or steps[-1][1] != target:
             continue
         env = dict(given)
         for L, u in steps:
-            env[u] = solve(env, u, [L])[0]
-        if any(not (VARS[u][2][0] / 1e3 <= env[u] <= VARS[u][2][1] * 1e3) for _, u in steps):
+            env[u] = solve(env, u, [L], branches)[0]
+        if any(not (VARS[u][2][0] <= abs(env[u]) <= VARS[u][2][1]) for _, u in steps):
             continue
         cs = sorted({n.id for L in chain for side in (L.lhs, L.rhs) for n in ast.walk(side)
                      if isinstance(n, ast.Name) and n.id in CONST and n.id != "pi"})
         cs_txt = "".join(f" Use {c} = {CONST[c][0]:g}." for c in cs)
         parts = ", ".join(f"{VARS[k][0]} is {fmt(v)} {VARS[k][1]}" for k, v in given.items())
-        q = f"In a physics problem, {parts}.{cs_txt} What is {VARS[target][0]} in {VARS[target][1]}?"
-        return {"q": q, "given": given, "target": target, "answer": val, "unit": VARS[target][1],
-                "laws": [L.name for L, _ in steps], "solve_order": [u for _, u in steps]}
+        br_txt = "".join(branch_text(u, i, env[u]) for u, i in branches.items())
+        q = f"In a physics problem, {parts}.{cs_txt}{br_txt} What is {VARS[target][0]} in {VARS[target][1]}?"
+        direction = "forward" if target in {n.id for n in ast.walk(chain[-1].lhs) if isinstance(n, ast.Name)} else "inverse"
+        return {"q": q, "given": given, "target": target, "answer": val, "unit": VARS[target][1], "direction": direction,
+                "laws": [L.name for L, _ in steps], "solve_order": [u for _, u in steps], "branches": branches}
     raise RuntimeError("fant ingen oppgave")
 
 
@@ -317,13 +385,26 @@ def main():
     for _ in range(2000):
         p = make_problem(rng)
         steps = [(LIB[n], u) for n, u in zip(p["laws"], p["solve_order"])]
-        acc += validate(p["given"], p["target"], p["answer"], steps)
+        acc += validate(p["given"], p["target"], p["answer"], steps, branches=p["branches"])
         for k, f in (("x1.05", lambda x: x * 1.05), ("x1000", lambda x: x * 1000), ("x0.5", lambda x: x * 0.5), ("+1", lambda x: x + 1)):
-            rej[k] += not validate(p["given"], p["target"], f(p["answer"]), steps)
+            rej[k] += not validate(p["given"], p["target"], f(p["answer"]), steps, branches=p["branches"])
         probs.append(p)
     hist = {}
     for p in probs:
         hist[len(p["laws"])] = hist.get(len(p["laws"]), 0) + 1
+    nb = sum(bool(p["branches"]) for p in probs); ninv = sum(p["direction"] == "inverse" for p in probs)
+    wrong_branch = 0
+    for p in probs:
+        if p["target"] in p["branches"]:
+            steps = [(LIB[n], u) for n, u in zip(p["laws"], p["solve_order"])]
+            env = dict(p["given"])
+            for L, u in steps[:-1]:
+                env[u] = solve(env, u, [L], p["branches"])[0]
+            rs = steps[-1][0].roots(p["target"], env)
+            other = [r for i, r in enumerate(rs) if i != p["branches"][p["target"]]]
+            wrong_branch += bool(other) and not validate(p["given"], p["target"], other[0], steps, branches=p["branches"])
+    print(f"domener: {len(LIB)} lover; {ninv} inverse oppgaver; {nb} oppgaver med gren-residual i teksten; "
+          f"validator avviser svar på feil gren: {wrong_branch}/{sum(p['target'] in p['branches'] for p in probs)}")
     print(f"2000 oppgaver (antall lover i kjeden: {dict(sorted(hist.items()))}); validator godtar fasit {acc}/2000; "
           f"avviser gale svar: " + ", ".join(f"{k} {v}/2000" for k, v in rej.items()))
     for p in probs[:3]:
