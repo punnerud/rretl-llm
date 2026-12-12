@@ -125,7 +125,7 @@ def main(model: str = "/cache/ckpt/sft7_m50", pattern: str = "*eval_math_sft7_al
     print(f"{len(probs)} oppgaver, {n_dis} med uenige svar, {len({j[0] for j in jobs})} av dem med et tall å skjule, "
           f"{len(prompts)} baklengs-forsøk", flush=True)
     g = generate.remote(model, prompts)
-    print(f"generert på {g['secs']:.0f}s, {g['ntok']:,} tokens", flush=True)
+    print(f"generert på {g['secs']:.0f}s, {g['ntok']:,} tokens, {g['secs'] / 3600:.2f} GPU-t", flush=True)
     back = defaultdict(int)
     for (pi, gi), t in zip(jobs, g["texts"]):
         v = to_num(boxed(t))
