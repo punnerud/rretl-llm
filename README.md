@@ -68,7 +68,7 @@ budgets, so the absolute numbers here are conservative.
 | Next-concept-model (NCM) sudoku tokenizer | equal within seed noise |
 | **Learned digit arithmetic, scalar inputs** (`arith_rfs.py`, 3 seeds) | ADD/SUB learned perfectly by all methods up to 128 digits. On MULD/DIVD RFS beat STE in every seed: MULD exact@8 28.3 vs 17.7, DIVD 24.2 vs 13.3, chain@32 18.8 vs 11.4. No method learned MULD/DIVD fully |
 | **Integrated RFS** (smooth curve forward, exact RFS gradient backward) | As fast as fully soft training (ADD: 260 vs 860 steps to 99 % for STE), yet exact integers at evaluation, and keeps length generalisation where soft training lost it |
-| Integer Discrete Flows on MNIST 14×14 (`idf_rfs.py`) | *running* |
+| Integer Discrete Flows on MNIST 14×14, 8-bit (`idf_rfs.py`, 3 seeds) | **STE wins.** Test bits/dim (lower is better; independent-pixel prior 5.79). 2 layers: STE 4.906, RFS 4.908, integrated RFS 4.924, equal within noise. 8 layers: **STE 4.756**, RFS 4.787, integrated RFS 4.818, a consistent gap with seed s.d. ≈ 0.005. The hypothesis that RFS would suffer less from depth is **not** supported: the gap grows with depth, in STE's favour. Reconstruction is exact (100 %) in every run |
 
 In round 2 of the arithmetic test, a one-hot/hat input encoding gave hard-forward methods a degenerate gradient: the
 state is always exactly an integer, which sits on the kinks of the hat encoding. Round 1 is therefore the clean
@@ -81,7 +81,7 @@ RFS-vs-STE comparison.
 | `code_rretl.py`: code ↔ normalised AST | **2582/2582** exact round trips on model-generated programs; 3 programs refused by verification. AST-majority voting gave +0.5 to +3.8 points at k=4. At k=16 on LiveCodeBench medium almost all programs were distinct after normalisation (15.4 of 16), so syntax-level clustering adds nothing there |
 | `physlib.py`: 25 physics laws as data | All laws checked dimensionally; a wrong law is refused. **1297/1297** bit-exact rRETL round trips. `putback` carries edits through the law. 2000 generated problems; the validator, which needs no answer key, accepts every correct answer and rejects ×1.05 / ×0.5 / ×1000 errors in 1999–2000 of 2000 |
 | `fobar.py`: backward validation (hide a number, recover it from the answer) | The backward check separates right from wrong candidates: it recovers the number in 35 % of cases for correct candidates vs 12 % for wrong ones on MATH-500, and 50 % vs 17 % on GSM8K. Combined with the majority vote it did **not** improve selection (MATH-500 +2, GSM8K −2 problems among those checked) |
-| `split_merge.py`: split → parallel sub-LLMs → merge with per-step validation | *running* |
+| `split_merge.py`: split → parallel sub-LLMs → merge with per-step validation (200 tree-shaped physics problems, 2–3 independent sub-steps plus a final step, v7) | Correct final answer: monolithic pass@1 **28 %**, majority@4 37 %; split (parallel sub-steps, no validation) **56 %**; split + validation (substitute each sub-answer into its law, refuse and resample on > 1 % error, up to 3 retries) **88 %**. Critical-path tokens (latency proxy): monolithic 1760, split 1987, split + validation 2895. Caveat: the decomposition (which laws, in which order) comes from the library, not from the LLM. This shows the value of decomposition plus validation once the structure is known; having the LLM produce the split is the next step |
 
 ### 4. Decision trees and rules as data (sudoku, N-queens, colouring)
 
