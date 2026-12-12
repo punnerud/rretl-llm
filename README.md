@@ -79,9 +79,11 @@ RFS-vs-STE comparison.
 | Component | Result |
 |---|---|
 | `code_rretl.py`: code ↔ normalised AST | **2582/2582** exact round trips on model-generated programs; 3 programs refused by verification. AST-majority voting gave +0.5 to +3.8 points at k=4. At k=16 on LiveCodeBench medium almost all programs were distinct after normalisation (15.4 of 16), so syntax-level clustering adds nothing there |
-| `physlib.py`: 25 physics laws as data | All laws checked dimensionally; a wrong law is refused. **1297/1297** bit-exact rRETL round trips. `putback` carries edits through the law. 2000 generated problems; the validator, which needs no answer key, accepts every correct answer and rejects ×1.05 / ×0.5 / ×1000 errors in 1999–2000 of 2000 |
+| `physlib.py`: 46 physics laws as data (mechanics, electricity, thermodynamics, optics, geometry, chemistry, orbits) | Every law is checked dimensionally; a wrong law is refused. **2387/2387** bit-exact rRETL round trips, 26 of which need the branch residual (several roots, e.g. ±v, or two launch angles). `putback` carries edits through the law. 2000 generated problems with 1–3 laws each, half of them inverse; when a branch is ambiguous, the problem text states it. The validator, which needs no answer key, accepts every correct answer, rejects ×1.05 / ×0.5 / ×1000 errors 2000/2000, and rejects wrong-branch answers 13/13 |
 | `fobar.py`: backward validation (hide a number, recover it from the answer) | The backward check separates right from wrong candidates: it recovers the number in 35 % of cases for correct candidates vs 12 % for wrong ones on MATH-500, and 50 % vs 17 % on GSM8K. Combined with the majority vote it did **not** improve selection (MATH-500 +2, GSM8K −2 problems among those checked) |
 | `split_merge.py`: split → parallel sub-LLMs → merge with per-step validation (200 tree-shaped physics problems, 2–3 independent sub-steps plus a final step, v7) | Correct final answer: monolithic pass@1 **28 %**, majority@4 37 %; split (parallel sub-steps, no validation) **56 %**; split + validation (substitute each sub-answer into its law, refuse and resample on > 1 % error, up to 3 retries) **88 %**. Critical-path tokens (latency proxy): monolithic 1760, split 1987, split + validation 2895. Caveat: the decomposition (which laws, in which order) comes from the library, not from the LLM. This shows the value of decomposition plus validation once the structure is known; having the LLM produce the split is the next step |
+| `plan_split.py`: the LLM makes the split itself (chooses laws from the library; the engine orders them into waves and refuses infeasible plans) | **Fails at this model size.** v7 produced a feasible plan for only 9.5–10.5 % of problems, even with up to 4 samples, two worked examples and an explicit "only choose laws". The raw outputs show the model *solving* the problem instead of planning, and inventing law names ("Ohm's law", "molar mass"). With the larger 46-law library: correct final answer 1 % with the LLM's plan vs **78 %** with the library's plan on the same problems. Plans are verifiable for free, so planning is a natural target for training (RFT with the feasibility check as the verifier) rather than prompting |
+| `pot.py`: rules as code (program-of-thought) on GSM8K (300) and MATH-500, k=4, programs executed | MATH-500: CoT majority 72.0, program majority 58.2 (21 % of programs fail to run; many answers are symbolic), **combined majority@8 74.2**. GSM8K: CoT 85.0, programs 83.3, combined 85.0. **Agreement as validation:** when the CoT majority and the program majority agree, the answer is right **92 %** (MATH-500, 57 % of problems) and **94 %** (GSM8K, 84 % of problems) of the time. This is an independent check with no answer key, usable for abstention or for picking high-confidence training data |
 
 ### 4. Decision trees and rules as data (sudoku, N-queens, colouring)
 
@@ -108,9 +110,11 @@ colouring with the same code. A learned prior cuts the median search from 22 nod
 | `arith_rfs.py` | Reversible digit arithmetic learned through `round()`: RFS / STE / integrated RFS / soft |
 | `idf_rfs.py` | Integer Discrete Flows with RFS instead of STE |
 | `code_rretl.py` | Code ↔ normalised AST as an rRETL pair; AST-majority selection |
-| `physlib.py` | Physics laws as data: dimension check, generic inverse, rRETL pairs, chains, validator, generator |
+| `physlib.py` | 46 physics laws as data: dimension check, generic inverse with branch residuals, rRETL pairs, chains, validator, generator |
 | `fobar.py` | Backward (inverse-task) validation of math answers |
 | `split_merge.py` | Split → parallel sub-LLMs → merge, with per-step validation |
+| `plan_split.py` | The LLM chooses the laws (the split) itself; the engine orders and validates the plan |
+| `pot.py` | Program-of-thought on GSM8K / MATH-500 with execution, voting and CoT–program agreement |
 | `ncm_sudoku.py`, `ncm_modal.py`, `ncm_tree.py` | A next-concept model (multiscale residual VQ) on sudoku, plus decision-tree inference |
 | `rulesolve.py` | Generic solver: rules as data, maximum-entropy projection, probabilistic DPLL |
 | `data/physics_rretl.jsonl` | 2000 generated physics problems with laws, solve order and answers |
@@ -133,8 +137,9 @@ Some code comments and log messages are in Norwegian.
 ## Status
 
 This is exploratory work. Most comparisons use 1–5 seeds and small test sets, and are reported with their noise.
-Negative results are kept, because they are part of the picture: AST-first generation, backward validation
-combined with voting, and longer thinking budgets all failed to help.
+Negative results are kept, because they are part of the picture. AST-first generation, backward validation
+combined with voting, longer thinking budgets, RFS in deep integer flows, and prompting a 1.7B model to plan with a
+function library all failed to help.
 
 ## License
 
