@@ -1,0 +1,145 @@
+# rretl-llm
+
+**Reversible functions, triangle-wave gradients and a small reasoning LLM.**
+
+This is a research notebook. The code and results come from a series of experiments around four questions:
+
+1. **Training a small reasoning model.** How far can a 1.7B model (Qwen3-1.7B-Base) get on Python code, math and
+   physics with distilled reasoning traces, rejection-sampling fine-tuning (RFT) and weight merging?
+2. **Gradients through discrete steps.** Does the RFS gradient help when training through discrete operations? RFS
+   ([arXiv 2612.00568](https://arxiv.org/abs/2612.00568)) rotates `round()` by 45°, which gives a triangle wave; the
+   first Fourier term of that wave gives a smooth surrogate. The experiments use only this part of the paper, to be
+   able to differentiate, and also its integral.
+3. **rRETL for LLMs.** Can rRETL-style reversible transforms be used to structure, validate and compose LLM work?
+   rRETL means transform → residual → inverse; it comes from [mpedb](https://github.com/punnerud/mpedb).
+4. **Inference-time decision trees.** Do branching, verifiers and *rules as data* with a generic solver help?
+
+The ideas are written up in detail in **[IDEAS.md](IDEAS.md)**. This file summarises what was measured.
+
+Author: **Morten Punnerud-Engelstad**. License: MIT.
+
+---
+
+## Results
+
+All numbers come from our own runs. Unless stated otherwise: temperature 0.6, top-p 0.95, a 4k-token thinking budget,
+and truncated traces *budget-forced* to an answer. Published numbers for other models typically use 32k-token
+budgets, so the absolute numbers here are conservative.
+
+### 1. A 1.7B reasoning model (Qwen3-1.7B-Base → "v7")
+
+**Recipe:**
+1. SFT on DeepSeek-R1 traces (OpenCodeReasoning, KodCode-R1).
+2. Repeated RFT rounds. Sample k=4 per new problem, verify with pytest (code) or `math_verify` (math), keep the
+   shortest correct trace that finished naturally.
+3. A **WiSE-FT merge with the base model**, 0.5·base + 0.5·fine-tuned. This recovered the math and physics ability
+   that code training had eroded.
+4. One more RFT round, started from the merged model.
+
+| pass@1 | Qwen3-1.7B-Base | v6 (before merge) | merge | **v7** |
+|---|---|---|---|---|
+| MATH-500 | 55.1 | 53.6 | 60.1 | **64.9** |
+| GSM8K | 63.8 | 70.6 | 72.9 | **79.2** |
+| MMLU-Pro physics | 23.5 | 22.0 | 35.9 | **37.5** |
+| HumanEval+ | 45.4 | 55.8 | 53.2 | **56.4** |
+| MBPP+ | 45.3 | **53.4** | 42.1 | 45.6 |
+| LiveCodeBench v6 easy | 53.8 | 58.7 | **65.4** | **65.4** |
+
+**What we learned:**
+- **Training on code alone hurt math.** About half of the drop was the missing `\boxed{}` format; the rest was
+  overthinking.
+- **Merging with the base model was the single biggest win**: +12 points on physics in one step.
+- **A longer thinking budget did not help.** Going from 2k to 4k tokens left MATH-500 unchanged; the truncated traces
+  are failed attempts at hard problems, not repetition loops.
+- **LiveCodeBench medium is a capability ceiling at this size.**
+  - On 66 problems all models score 3–6 % pass@1: base 3.8, v7 4.5.
+  - A 16k thinking budget does not help.
+  - An earlier impression that v7 was worse than the base came from noise on 26 problems.
+- **Choosing among samples helps more than extra thinking time.**
+  - On LiveCodeBench medium, with k=16 and the public example tests used for selection, v7 reaches about 12–17 %.
+    The oracle pass@16 is 21 %.
+  - Majority voting over equivalent answers gives MATH-500 67.0 and GSM8K 77.3.
+
+### 2. RFS vs STE: gradients through `round()`
+
+| Experiment | Result |
+|---|---|
+| Quantisation-aware self-distillation (0.6B, 3-bit) | RFS slightly lower held-out KL than STE (1–2 %); downstream equal within noise |
+| Next-concept-model (NCM) sudoku tokenizer | equal within seed noise |
+| **Learned digit arithmetic, scalar inputs** (`arith_rfs.py`, 3 seeds) | ADD/SUB learned perfectly by all methods up to 128 digits. On MULD/DIVD RFS beat STE in every seed: MULD exact@8 28.3 vs 17.7, DIVD 24.2 vs 13.3, chain@32 18.8 vs 11.4. No method learned MULD/DIVD fully |
+| **Integrated RFS** (smooth curve forward, exact RFS gradient backward) | As fast as fully soft training (ADD: 260 vs 860 steps to 99 % for STE), yet exact integers at evaluation, and keeps length generalisation where soft training lost it |
+| Integer Discrete Flows on MNIST 14×14 (`idf_rfs.py`) | *running* |
+
+In round 2 of the arithmetic test, a one-hot/hat input encoding gave hard-forward methods a degenerate gradient: the
+state is always exactly an integer, which sits on the kinks of the hat encoding. Round 1 is therefore the clean
+RFS-vs-STE comparison.
+
+### 3. rRETL experiments
+
+| Component | Result |
+|---|---|
+| `code_rretl.py`: code ↔ normalised AST | **2582/2582** exact round trips on model-generated programs; 3 programs refused by verification. AST-majority voting gave +0.5 to +3.8 points at k=4. At k=16 on LiveCodeBench medium almost all programs were distinct after normalisation (15.4 of 16), so syntax-level clustering adds nothing there |
+| `physlib.py`: 25 physics laws as data | All laws checked dimensionally; a wrong law is refused. **1297/1297** bit-exact rRETL round trips. `putback` carries edits through the law. 2000 generated problems; the validator, which needs no answer key, accepts every correct answer and rejects ×1.05 / ×0.5 / ×1000 errors in 1999–2000 of 2000 |
+| `fobar.py`: backward validation (hide a number, recover it from the answer) | The backward check separates right from wrong candidates: it recovers the number in 35 % of cases for correct candidates vs 12 % for wrong ones on MATH-500, and 50 % vs 17 % on GSM8K. Combined with the majority vote it did **not** improve selection (MATH-500 +2, GSM8K −2 problems among those checked) |
+| `split_merge.py`: split → parallel sub-LLMs → merge with per-step validation | *running* |
+
+### 4. Decision trees and rules as data (sudoku, N-queens, colouring)
+
+| Method | Hard sudoku solved |
+|---|---|
+| NCM greedy | 17 % |
+| verifier-guided refine ×4 | 89.5 % |
+| 16 branches × refine | **100 %** |
+| maximum-entropy rule projection (Jaynes, IPF) + refine ×1 | 98 % |
+
+The generic solver `rulesolve.py` (rules as data, probabilistic DPLL) solves hard sudoku 50/50, N-queens and graph
+colouring with the same code. A learned prior cuts the median search from 22 nodes to 1.
+
+---
+
+## Repository layout
+
+| File | What it does |
+|---|---|
+| `sft.py`, `rft.py`, `merge.py`, `eval2.py` | SFT, rejection-sampling fine-tuning, WiSE-FT weight merging, and evaluation with budget forcing and tree selection (run on [Modal](https://modal.com)) |
+| `math_vote.py`, `eval_new_base.py`, `grade_rawgen.py` | Majority voting for math; measuring newer base models |
+| `derive_triangle.py` | Numerical check of the RFS derivation (rotation, triangle wave, Fourier, gradient) |
+| `rfs_qad.py`, `qad_code.py` | Quantisation-aware distillation with RFS / STE |
+| `arith_rfs.py` | Reversible digit arithmetic learned through `round()`: RFS / STE / integrated RFS / soft |
+| `idf_rfs.py` | Integer Discrete Flows with RFS instead of STE |
+| `code_rretl.py` | Code ↔ normalised AST as an rRETL pair; AST-majority selection |
+| `physlib.py` | Physics laws as data: dimension check, generic inverse, rRETL pairs, chains, validator, generator |
+| `fobar.py` | Backward (inverse-task) validation of math answers |
+| `split_merge.py` | Split → parallel sub-LLMs → merge, with per-step validation |
+| `ncm_sudoku.py`, `ncm_modal.py`, `ncm_tree.py` | A next-concept model (multiscale residual VQ) on sudoku, plus decision-tree inference |
+| `rulesolve.py` | Generic solver: rules as data, maximum-entropy projection, probabilistic DPLL |
+| `data/physics_rretl.jsonl` | 2000 generated physics problems with laws, solve order and answers |
+
+Some code comments and log messages are in Norwegian.
+
+## Running
+
+- **CPU only, no account needed:**
+  - `python physlib.py`
+  - `python code_rretl.py demo`
+  - `python arith_rfs.py`
+  - `python idf_rfs.py`
+  - `python rulesolve.py`
+  - `python derive_triangle.py`
+- **GPU scripts** (`sft.py`, `rft.py`, `eval2.py`, `fobar.py`, `split_merge.py`, …) run on Modal, for example
+  `modal run eval2.py --model <path> --suites math`. They expect a Modal volume for checkpoints and a results
+  directory; adjust `RESULTS_DIR` in `sft.py`.
+
+## Status
+
+This is exploratory work. Most comparisons use 1–5 seeds and small test sets, and are reported with their noise.
+Negative results are kept, because they are part of the picture: AST-first generation, backward validation
+combined with voting, and longer thinking budgets all failed to help.
+
+## License
+
+MIT © 2026 Morten Punnerud-Engelstad. See [LICENSE](LICENSE).
+
+The model experiments build on Qwen3-1.7B-Base (Apache-2.0) and public datasets: OpenCodeReasoning (CC BY 4.0),
+KodCode-V1-SFT-R1 (CC BY-NC 4.0), MATH, GSM8K (MIT), EvalPlus, LiveCodeBench and MMLU-Pro. Model weights trained on
+KodCode data are not covered by this repository's license.
