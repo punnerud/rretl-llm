@@ -188,10 +188,10 @@ A transformer cannot be run backwards at the activation level, but a task can.
 - **Selection by behaviour**: cluster candidate programs by their outputs on generated inputs, cf. AlphaCode, instead
   of by AST.
 - **Physics rRETL data for RFT**, and the library as a validator for the model's answers.
-- **Train the planner.** Prompting a 1.7B model to choose laws from a library failed (about 10 % feasible plans), but
-  a plan can be checked for feasibility, and its result checked against the laws, with no answer key. That makes
-  planning a natural RFT target: sample plans, keep those that are feasible and give a validated answer, then
-  fine-tune.
+- **Train the planner, more rounds.** One RFT round on feasible and minimal plans took correct final answers from 10 %
+  to 19.5 %, with no answer key used. Next: more rounds of expert iteration from the trained model, plans checked by
+  running them (the validated sub-answers), and held-out laws to test whether planning generalizes beyond the
+  training distribution.
 - **CoT–program agreement as a filter.** Agreement is right 92–94 % of the time, so it can select training data
   without answer keys, or decide when to spend more samples.
 - **Statement-level `putback` inside edited functions** in `code_rretl.py`, so comments survive edits (LibCST-like).

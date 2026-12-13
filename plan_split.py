@@ -44,13 +44,14 @@ def _examples():
 FEWSHOT = None
 
 
-def plan_prompt(q):
+def plan_prompt(q, fewshot=True):
     global FEWSHOT
     if FEWSHOT is None:
         FEWSHOT = _examples()
+    ex = f"Examples:\n\n{FEWSHOT}\n\nNow the real problem.\n" if fewshot else ""
     return (f"{library_text()}\n\nYour job is ONLY to choose laws from the library, not to solve the problem. "
             "Do not compute any numbers. Use the exact law names from the library (e.g. newton2, vel_acc).\n\n"
-            f"Examples:\n\n{FEWSHOT}\n\nNow the real problem.\nProblem: {q}\n"
+            f"{ex}Problem: {q}\n"
             "Briefly identify the target law and which of its inputs must come from other laws, then give the exact "
             "law names as a comma-separated list within \\boxed{}.")
 
@@ -90,7 +91,7 @@ def waves_from_plan(names, given, target):
 
 
 @app.function(image=img, volumes={"/cache": vol}, gpu="H100", timeout=2 * 3600)
-def run(model_path, probs, max_plan=4, max_retry=3, think=2048, answer=256):
+def run(model_path, probs, max_plan=4, max_retry=3, think=2048, answer=256, fewshot=True):
     from physlib import LIB
     from vllm import LLM, SamplingParams
 
@@ -127,23 +128,23 @@ def run(model_path, probs, max_plan=4, max_retry=3, think=2048, answer=256):
 
     # 1-2) plan med validering: sample planer til en er gjennomførbar (maks max_plan forsøk)
     plans = [None] * len(probs); first_ok = [False] * len(probs); tries = [0] * len(probs); plan_tok = [0] * len(probs)
-    exact_plan = [False] * len(probs)
+    exact_plan = [False] * len(probs); plan_size = [0] * len(probs)
     pending = list(range(len(probs)))
     for attempt in range(max_plan):
         if not pending:
             break
-        texts, ntok = gen_plan([plan_prompt(probs[i]["q"]) for i in pending])
+        texts, ntok = gen_plan([plan_prompt(probs[i]["q"], fewshot) for i in pending])
         nxt = []
         for i, t, nt in zip(pending, texts, ntok):
             tries[i] += 1; plan_tok[i] += nt
             b = boxed(t) or ""
-            names = [x.strip().strip("\\text{}").strip() for x in re.split(r"[,;]", b.replace("\\_", "_")) if x.strip()]
+            names = [re.sub(r"\\text\{([^}]*)\}", r"\1", x).strip() for x in re.split(r"[,;]", b.replace("\\_", "_")) if x.strip()]
             names = [normalize_name(x) for x in names]
             w = waves_from_plan(names, probs[i]["given"], probs[i]["target"])
             if w is None:
                 nxt.append(i)
             else:
-                plans[i] = w; first_ok[i] = attempt == 0
+                plans[i] = w; first_ok[i] = attempt == 0; plan_size[i] = len(set(n for n in names if n in LIB))
                 true_laws = {n for wave in probs[i]["waves"] for n, _ in wave}
                 exact_plan[i] = {n for wave in w for n, _ in wave} == true_laws
         pending = nxt
@@ -180,29 +181,30 @@ def run(model_path, probs, max_plan=4, max_retry=3, think=2048, answer=256):
 
     final, crit, refused = execute(plans)
     oracle_final, _, _ = execute([p["waves"] for p in probs])
-    return {"final": final, "oracle_final": oracle_final,
+    return {"final": final, "oracle_final": oracle_final, "plan_size": plan_size,
             "plan_ok": [w is not None for w in plans], "first_ok": first_ok, "exact_plan": exact_plan, "tries": tries,
             "plan_tok": plan_tok, "crit": crit, "refused": refused, "secs": time.time() - t0}
 
 
 @app.local_entrypoint()
-def main(model: str = "/cache/ckpt/sft7_m50", n: int = 200, seed: int = 0):
+def main(model: str = "/cache/ckpt/sft7_m50", n: int = 200, seed: int = 0, fewshot: int = 1, tag: str = "v7"):
     rng = random.Random(seed)
     probs = [make_tree_problem(rng, width=rng.choice([2, 3])) for _ in range(n)]  # samme oppgaver som split_merge.py
     print(plan_prompt(probs[0]["q"])[-600:], flush=True)
-    r = run.remote(model, probs)
+    r = run.remote(model, probs, fewshot=bool(fewshot))
     gold = [p["answer"] for p in probs]
     out = {"plan gjennomførbar, første forsøk": round(100 * sum(r["first_ok"]) / n, 1),
            "plan gjennomførbar, med nye forsøk (maks 4)": round(100 * sum(r["plan_ok"]) / n, 1),
            "plan = nøyaktig de riktige lovene": round(100 * sum(r["exact_plan"]) / n, 1),
            "planforsøk per oppgave": round(sum(r["tries"]) / n, 2),
+           "lover i godkjente planer (snitt) / sant snitt": f"{sum(r['plan_size']) / max(1, sum(r['plan_ok'])):.2f} / {sum(len([x for w in p['waves'] for x in w]) for p in probs) / n:.2f}",
            "riktig sluttsvar (LLM-plan + parallelle sub-LLM-er + validering)": round(100 * sum(close(f, g) for f, g in zip(r["final"], gold)) / n, 1),
            "riktig sluttsvar (bibliotekets plan, samme oppgaver)": round(100 * sum(close(f, g) for f, g in zip(r["oracle_final"], gold)) / n, 1),
            "tokens kritisk vei: plan + kjøring (snitt)": round((sum(r["plan_tok"]) + sum(r["crit"])) / n),
            "nektede delsvar per oppgave": round(sum(r["refused"]) / n, 2), "GPU-sekunder": round(r["secs"])}
     for k, v in out.items():
         print(f"  {k}: {v}")
-    json.dump({"stats": out, "n": n}, open(f"{RESULTS_DIR}/{time.strftime('%Y%m%d-%H%M%S')}_plan_split.json", "w"), indent=1)
+    json.dump({"stats": out, "n": n, "model": model, "fewshot": fewshot}, open(f"{RESULTS_DIR}/{time.strftime('%Y%m%d-%H%M%S')}_plan_split_{tag}.json", "w"), indent=1)
 
 
 @app.function(image=img, volumes={"/cache": vol}, gpu="H100", timeout=1800)
