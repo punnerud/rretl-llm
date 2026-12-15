@@ -188,8 +188,9 @@ A transformer cannot be run backwards at the activation level, but a task can.
 - **Selection by behaviour**: cluster candidate programs by their outputs on generated inputs, cf. AlphaCode, instead
   of by AST.
 - **Physics rRETL data for RFT**, and the library as a validator for the model's answers.
-- **Train the planner, more rounds.** One RFT round on feasible and minimal plans took correct final answers from 10 %
-  to 19.5 %, with no answer key used. Next: more rounds of expert iteration from the trained model, plans checked by
+- **Train the planner, more rounds.** Two RFT rounds on feasible and minimal plans took correct final answers from 10 %
+  to 33.5 % (library plan: about 75 %), with no answer key used. The second round produced 5× more accepted traces than
+  the first, so the loop has not yet levelled off. Next: more rounds of expert iteration from the trained model, plans checked by
   running them (the validated sub-answers), and held-out laws to test whether planning generalizes beyond the
   training distribution.
 - **CoT–program agreement as a filter.** Agreement is right 92–94 % of the time, so it can select training data

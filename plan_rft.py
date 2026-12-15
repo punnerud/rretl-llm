@@ -44,13 +44,13 @@ def check(text, given, target):
 
 
 @app.function(image=img, volumes={"/cache": vol}, gpu="H100", timeout=2 * 3600)
-def sample(model_path, probs, k, max_tokens=768):
+def sample(model_path, probs, k, max_tokens=768, fewshot=True, save="/cache/plan_samples.json"):
     from vllm import LLM, SamplingParams
 
     vol.reload()
     t0 = time.time()
     llm = LLM(model=model_path, dtype="bfloat16", max_model_len=8192, gpu_memory_utilization=0.92, seed=0, max_num_seqs=512)
-    prompts = [chatml(plan_prompt(p["q"], fewshot=True)) for p in probs]
+    prompts = [chatml(plan_prompt(p["q"], fewshot=fewshot)) for p in probs]
     outs = llm.generate(prompts, SamplingParams(n=k, temperature=0.8, top_p=0.95, max_tokens=max_tokens, **STOP))
     texts = [[c.text for c in o.outputs] for o in outs]; ntok = [[len(c.token_ids) for c in o.outputs] for o in outs]
     # samme tvungne avslutning som i evalueringen (plan_split.gen_plan)
@@ -61,7 +61,7 @@ def sample(model_path, probs, k, max_tokens=768):
     for (i, j), o in zip(cut, llm.generate(cont, SamplingParams(temperature=0.6, top_p=0.95, max_tokens=64, **STOP))):
         texts[i][j] += ("" if "</think>" in texts[i][j] else "\n</think>\n\n") + "The needed laws are \\boxed{" + o.outputs[0].text
         ntok[i][j] += len(o.outputs[0].token_ids)
-    json.dump({"texts": texts, "probs": probs}, open("/cache/plan_samples.json", "w"))
+    json.dump({"texts": texts, "probs": probs}, open(save, "w"))
     vol.commit()
     return {"texts": texts, "ntok": ntok, "secs": time.time() - t0, "forced": len(cut)}
 
@@ -95,10 +95,10 @@ def build(selected, out, replay_from="/cache/rft4", n_replay=1000):
 
 @app.local_entrypoint()
 def main(model: str = "/cache/ckpt/sft7_m50", n: int = 3000, k: int = 8, seed: int = 1, out: str = "/cache/rft_plan",
-         n_replay: int = 1000):
+         n_replay: int = 1000, fewshot: int = 1, save: str = "/cache/plan_samples.json"):
     rng = random.Random(seed)
     probs = [make_tree_problem(rng, width=rng.choice([2, 3])) for _ in range(n)]
-    g = sample.remote(model, probs, k)
+    g = sample.remote(model, probs, k, fewshot=bool(fewshot), save=save)
     reasons, selected, solved = {}, [], 0
     for p, texts, ntok in zip(probs, g["texts"], g["ntok"]):
         good = []
@@ -122,10 +122,12 @@ def main(model: str = "/cache/ckpt/sft7_m50", n: int = 3000, k: int = 8, seed: i
 @app.local_entrypoint()
 def rebuild(samples: str = "/mnt/HC_Volume_106406885/modell2/data/plan_samples.json", out: str = "/cache/rft_plan",
             n_replay: int = 600):
-    """Bygg treningsdata på nytt fra lagrede spor: alle godkjente (unike) spor, ikke bare korteste per oppgave."""
-    d = json.load(open(samples))
+    """Bygg treningsdata på nytt fra lagrede spor (komma-separerte filer slås sammen): alle godkjente unike spor."""
+    probs, texts_all = [], []
+    for f in samples.split(","):
+        d = json.load(open(f)); probs += d["probs"]; texts_all += d["texts"]
     selected, seen = [], set()
-    for p, texts in zip(d["probs"], d["texts"]):
+    for p, texts in zip(probs, texts_all):
         for t in texts:
             if check(t, p["given"], p["target"])[0] and t not in seen:
                 seen.add(t); selected.append({"q": plan_prompt(p["q"], fewshot=False), "text": t})
