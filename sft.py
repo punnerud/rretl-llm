@@ -258,6 +258,8 @@ def train(cfg: dict):
     ids = np.load(f"{data_dir}/ids.npy")
     meta = np.load(f"{data_dir}/meta.npy")
     offs = np.concatenate([[0], np.cumsum(meta[:, 0])])
+    import os as _os
+    mask = np.load(f"{data_dir}/mask.npy") if _os.path.exists(f"{data_dir}/mask.npy") else None  # 0 = ikke tren (f.eks. verktøysvar)
     n = len(meta)
     if cfg.get("max_examples"):
         n = min(n, cfg["max_examples"])
@@ -312,6 +314,8 @@ def train(cfg: dict):
                 seq = ids[offs[i] : offs[i] + L]
                 x[r, :L] = seq
                 lab[r, P:L] = seq[P:L]
+                if mask is not None:
+                    lab[r, :L][mask[offs[i] : offs[i] + L] == 0] = -100
                 am[r, :L] = 1
             x, lab, am = (torch.from_numpy(a).to(dev) for a in (x, lab, am))
             with torch.autocast("cuda", dtype=torch.bfloat16):
@@ -344,7 +348,7 @@ def train(cfg: dict):
     wall = time.time() - t_start
     return {"cfg": cfg, "log": log, "steps_done": len(log), "tokens": ntok_total, "wall_s": wall,
             "tok_per_s": ntok_total / (time.time() - t0), "peak_mem_gb": torch.cuda.max_memory_allocated() / 1e9,
-            "gpu_hours": wall / 3600, "ckpt": outdir}
+            "ckpt": outdir}
 
 
 # ----------------------------------------------------------------------------- eval
@@ -568,7 +572,7 @@ def evaluate(model_path: str, suite: str = "code", max_tokens: int = 4096, tempe
         d["acc"] = d["correct"] / d["n"]
         d["mean_gen_tokens"] = d.pop("gen_tokens") / d["n"]
     wall = time.time() - t0
-    return {"model": model_path, "suite": suite, "n_samples": n_samples, "tree": tree, "per_task": per, "rows": rows, "wall_s": wall, "gpu_hours": wall / 3600}
+    return {"model": model_path, "suite": suite, "n_samples": n_samples, "tree": tree, "per_task": per, "rows": rows, "wall_s": wall}
 
 
 # ----------------------------------------------------------------------------- entrypoints
@@ -593,7 +597,7 @@ def train_entry(name: str = "sft1", lr: float = 3e-5, epochs: int = 1, max_minut
     path = f"{RESULTS_DIR}/{time.strftime('%Y%m%d-%H%M%S')}_train_{name}.json"
     json.dump(r, open(path, "w"), indent=1)
     print(f"ferdig: {r['steps_done']} steg, {r['tokens']:,} tokens, {r['tok_per_s']:,.0f} tok/s, "
-          f"{r['peak_mem_gb']:.1f} GB, {r['gpu_hours']:.2f} GPU-t, siste loss {r['log'][-1]['loss']:.4f} -> {path}")
+          f"{r['peak_mem_gb']:.1f} GB, siste loss {r['log'][-1]['loss']:.4f} -> {path}")
 
 
 @app.local_entrypoint()
@@ -609,4 +613,4 @@ def eval_entry(model: str = BASE, tag: str = "base", suite: str = "code", max_to
     for k, d in r["per_task"].items():
         print(f"{tag} {k}: acc {d['acc']:.3f} (n={d['n']}, uten svar {d['no_answer']}, avkuttet {d['trunc']}, "
               f"snitt {d['mean_gen_tokens']:.0f} tok)")
-    print(f"{r['gpu_hours']:.2f} GPU-t -> {path}")
+    print(f"-> {path}")

@@ -414,8 +414,8 @@ def stage2(model, real, syn, syn_test, mm, mm_items, cot, lib, st):
     return res, dets
 
 
-@app.local_entrypoint()
-def main(n_camel: int = 4000, n_syn: int = 3000, model: str = "/cache/ckpt/sft9_plan"):
+def prepare(n_camel=4000, n_syn=3000, teacher_fn=None, embed_fn=None, mmlu_fn=None):
+    """Bygger alle tekstdata (lærermerking, syntetiske, testsett). Små data: trygt lokalt."""
     import numpy as np
     from physlib import LIB, VARS
     from split_merge import make_tree_problem
@@ -441,9 +441,9 @@ def main(n_camel: int = 4000, n_syn: int = 3000, model: str = "/cache/ckpt/sft9_
     if os.path.exists(tc) and len(json.load(open(tc))["texts"]) == len(camel):
         T = json.load(open(tc))
     else:
-        T = teacher.remote([c["q"] for c in camel]); json.dump(T, open(tc, "w"))
+        T = teacher_fn([c["q"] for c in camel]); json.dump(T, open(tc, "w"))
     print(f"lærer ferdig på {T['secs']:.0f}s", flush=True)
-    lib = embed_lib.remote()
+    lib = embed_fn()
     vi = {v: i for i, v in enumerate(lib["vars"])}; li = {n: i for i, n in enumerate(lib["laws"])}
 
     real, st = [], {"json ok": 0, "find i biblioteket": 0, "løst av treet": 0, "stemmer med camel-svar": 0}
@@ -495,13 +495,19 @@ def main(n_camel: int = 4000, n_syn: int = 3000, model: str = "/cache/ckpt/sft9_
     for p in syn_test_p:
         spans = numbers(p["q"])
         syn_test.append({"q": p["q"], "spans": [(s, e) for s, e, _, _ in spans], "p": p})
-    mm = prep_mmlu.remote()
+    mm = mmlu_fn()
     d = json.load(open(sorted(glob.glob(f"{RESULTS_DIR}/*eval_math_sft9_plan.json"))[-1]))
     rows = [r for r in d["rows"] if r["task"] == "mmlupro_physics"]; kc = d["n_samples"]
     cot = {rows[s]["q"].strip()[:300]: [r["pred"] for r in rows[s:s + kc]] for s in range(0, len(rows), kc)}
     mm = [t for t in mm if t["q"].strip()[:300] in cot]
     mm_items = [{"q": stem(t["q"]), "spans": [(s, e) for s, e, _, _ in numbers(stem(t["q"]))]} for t in mm]
 
+    return real, syn, syn_test, mm, mm_items, cot, lib, st, T, t0
+
+
+@app.local_entrypoint()
+def main(n_camel: int = 4000, n_syn: int = 3000, model: str = "/cache/ckpt/sft9_plan"):
+    real, syn, syn_test, mm, mm_items, cot, lib, st, T, t0 = prepare(n_camel, n_syn, teacher.remote, embed_lib.remote, prep_mmlu.remote)
     out, det = stage2.remote(model, real, syn, syn_test, mm, mm_items, cot, lib, st)
     print(json.dumps(out, ensure_ascii=False, indent=1))
     print("tid totalt", round(time.time() - t0), "s")
