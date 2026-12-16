@@ -16,7 +16,10 @@ This is a research notebook. The code and results come from a series of experime
 
 The ideas are written up in detail in **[IDEAS.md](IDEAS.md)**. This file summarises what was measured.
 
-Author: **Morten Punnerud-Engelstad**. License: MIT.
+Author: **Morten Punnerud-Engelstad** ([LinkedIn](https://www.linkedin.com/in/punnerud)). License: MIT.
+
+Model: **[punnerud/Qwen3-1.7B-RFT-Reasoner](https://huggingface.co/punnerud/Qwen3-1.7B-RFT-Reasoner)** on Hugging Face
+(CC BY-NC 4.0). The current version includes the planner training (`sft9_plan`); the previous version is tagged `v7`.
 
 ---
 
@@ -145,7 +148,7 @@ function library works poorly, but two rounds of RFT on verifiable plans take it
 
 ## License
 
-MIT © 2026 Morten Punnerud-Engelstad. See [LICENSE](LICENSE).
+MIT © 2026 [Morten Punnerud-Engelstad](https://www.linkedin.com/in/punnerud). See [LICENSE](LICENSE).
 
 The model experiments build on Qwen3-1.7B-Base (Apache-2.0) and public datasets: OpenCodeReasoning (CC BY 4.0),
 KodCode-V1-SFT-R1 (CC BY-NC 4.0), MATH, GSM8K (MIT), EvalPlus, LiveCodeBench and MMLU-Pro. Model weights trained on
