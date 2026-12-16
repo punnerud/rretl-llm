@@ -35,6 +35,10 @@ UNITS = {
     "kg*m/s": dim(M=1, L=1, T=-1), "N/m": dim(M=1, T=-2), "J/(kg*K)": dim(L=2, T=-2, Th=-1), "rad": dim(),
     "Fd": dim(M=-1, L=-2, T=4, I=2), "mol/m^3": dim(N=1, L=-3), "kg/mol": dim(M=1, N=-1), "Ohm*m": dim(M=1, L=3, T=-3, I=-2),
     "J/kg": dim(L=2, T=-2), "N*s": dim(M=1, L=1, T=-1),
+    "T": dim(M=1, T=-2, I=-1), "Wb": dim(M=1, L=2, T=-2, I=-1), "H": dim(M=1, L=2, T=-2, I=-2),
+    "V/m": dim(M=1, L=1, T=-3, I=-1), "kg*m^2": dim(M=1, L=2), "rad/s": dim(T=-1), "rad/s^2": dim(T=-2),
+    "N*m": dim(M=1, L=2, T=-2), "J/K": dim(M=1, L=2, T=-2, Th=-1), "W/(m*K)": dim(M=1, L=1, T=-3, Th=-1),
+    "1/m": dim(L=-1), "1/K": dim(Th=-1), "kg/m": dim(M=1, L=-1), "m^3/s": dim(L=3, T=-1), "J*s": dim(M=1, L=2, T=-1),
 }
 
 # symbol: (beskrivelse, enhet, (lo, hi) for generering og rotsøk)
@@ -77,12 +81,60 @@ VARS = {
     "vs": ("the velocity (signed)", "m/s", (0.01, 1e3), {"signed": True}),
     # termo
     "Lh": ("the latent heat", "J/kg", (1e4, 3e6)), "Prad": ("the radiated power", "W", (1e-3, 1e12)),
+    # rotasjon
+    "tau": ("the torque", "N*m", (0.01, 1e4)), "rarm": ("the lever arm", "m", (0.01, 10)),
+    "Imom": ("the moment of inertia", "kg*m^2", (1e-4, 1e4)), "alpha": ("the angular acceleration", "rad/s^2", (0.01, 1e3)),
+    "Krot": ("the rotational kinetic energy", "J", (0.01, 1e7)), "omega": ("the angular velocity", "rad/s", (0.01, 1e3)),
+    "omega0": ("the initial angular velocity", "rad/s", (0.01, 1e3)), "Lang": ("the angular momentum", "J*s", (1e-3, 1e6)),
+    "rgyr": ("the radius of gyration", "m", (0.01, 10)), "Amp": ("the amplitude", "m", (1e-4, 10)),
+    # støt (bevist i movement-lean)
+    "Meff": ("the effective mass", "kg", (0.01, 1e3)), "barm": ("the impact lever arm", "m", (0.01, 10)),
+    "ftrans": ("the fraction of energy transferred", "1", (0.01, 1.0)), "u1": ("the incoming speed", "m/s", (0.01, 1e3)),
+    "vf2": ("the speed of the struck ball after the collision", "m/s", (0.01, 2e3)),
+    "vf1": ("the velocity of the incoming ball after the collision", "m/s", (0.01, 1e3), {"signed": True}),
+    # elektromagnetisme
+    "Ef": ("the electric field", "V/m", (0.1, 1e7)), "Bf": ("the magnetic field", "T", (1e-6, 10)),
+    "nturn": ("the number of turns per meter", "1/m", (10, 1e5)), "Phi": ("the magnetic flux", "Wb", (1e-8, 10)),
+    "Nt": ("the number of turns", "1", (1, 1e4)), "emf": ("the induced emf", "V", (1e-4, 1e4)),
+    "taurc": ("the RC time constant", "s", (1e-6, 1e3)), "R1": ("the first resistance", "Ohm", (0.1, 1e6)),
+    "R2": ("the second resistance", "Ohm", (0.1, 1e6)), "Lind": ("the inductance", "H", (1e-6, 10)),
+    "EL": ("the energy stored in the inductor", "J", (1e-9, 1e4)),
+    # bølger og optikk
+    "fo": ("the observed frequency", "Hz", (1, 1e5)), "vsrc": ("the speed of the source", "m/s", (0.1, 100)),
+    "Mag": ("the magnification", "1", (0.01, 100)), "hi": ("the image height", "m", (1e-4, 100)),
+    "ho": ("the object height", "m", (1e-4, 100)), "Dpow": ("the lens power", "1/m", (0.1, 100)),
+    "dgr": ("the grating spacing", "m", (1e-7, 1e-4)), "mord": ("the diffraction order", "1", (1, 5)),
+    "Ften": ("the string tension", "N", (0.1, 1e4)), "mu_l": ("the linear mass density", "kg/m", (1e-4, 1)),
+    "Kmax": ("the maximum kinetic energy of the photoelectrons", "J", (1e-21, 1e-17)),
+    "Wf": ("the work function", "J", (1e-19, 1e-18)), "lamph": ("the photon wavelength", "m", (1e-12, 1e-3)),
+    "pq": ("the particle momentum", "kg*m/s", (1e-30, 1e-20)),
+    # termodynamikk
+    "eff": ("the efficiency", "1", (0.01, 0.99)), "Tc": ("the cold reservoir temperature", "K", (50, 1000)),
+    "Pc": ("the heat flow rate", "W", (0.01, 1e5)), "kcond": ("the thermal conductivity", "W/(m*K)", (0.01, 500)),
+    "dL": ("the change in length", "m", (1e-6, 1)), "alphaL": ("the linear expansion coefficient", "1/K", (1e-6, 1e-4)),
+    "Kavg": ("the average kinetic energy of a molecule", "J", (1e-22, 1e-19)), "vrms": ("the rms speed", "m/s", (10, 5000)),
+    "mmol": ("the mass of one molecule", "kg", (1e-27, 1e-24)), "dS": ("the entropy change", "J/K", (1e-3, 1e5)),
+    # gravitasjon og relativitet
+    "gs": ("the surface gravity", "m/s^2", (0.1, 300)), "Rp": ("the planet radius", "m", (1e5, 1e8)),
+    "vrel": ("the speed of the moving clock", "m/s", (1e6, 2.99e8)), "gam": ("the Lorentz factor", "1", (1.0, 100)),
+    "tdil": ("the dilated time", "s", (1e-9, 1e6)), "Erest": ("the rest energy", "J", (1e-14, 1e20)),
+    # kjernefysikk og væsker
+    "Nrem": ("the remaining number of nuclei", "1", (1, 1e24)), "N0": ("the initial number of nuclei", "1", (1, 1e24)),
+    "thalf": ("the half-life", "s", (1e-3, 1e17)),
+    "A1": ("the first cross-section area", "m^2", (1e-6, 10)), "A2": ("the second cross-section area", "m^2", (1e-6, 10)),
+    "v1f": ("the flow speed in the first section", "m/s", (0.01, 100)), "v2f": ("the flow speed in the second section", "m/s", (0.01, 100)),
+    "Qv": ("the volume flow rate", "m^3/s", (1e-7, 100)),
+    # mekanikk
+    "Ff": ("the friction force", "N", (0.01, 1e5)), "mu": ("the coefficient of friction", "1", (0.01, 1.5)),
+    "Fn": ("the normal force", "N", (0.01, 1e5)),
 }
 CONST = {"g": (9.81, "m/s^2"), "ke": (8.9875517923e9, None), "G": (6.674e-11, None), "Rg": (8.314, None), "pi": (math.pi, "1"),
-         "hP": (6.62607015e-34, None), "sigma": (5.670374419e-8, None)}
+         "hP": (6.62607015e-34, None), "sigma": (5.670374419e-8, None), "c": (2.99792458e8, None),
+         "mu0": (1.25663706212e-6, None), "kB": (1.380649e-23, None)}
 CONST_DIM = {"g": UNITS["m/s^2"], "ke": dim(M=1, L=3, T=-4, I=-2), "G": dim(M=-1, L=3, T=-2),
              "Rg": dim(M=1, L=2, T=-2, Th=-1, N=-1), "pi": dim(), "hP": dim(M=1, L=2, T=-1),
-             "sigma": dim(M=1, T=-3, Th=-4)}
+             "sigma": dim(M=1, T=-3, Th=-4), "c": dim(L=1, T=-1), "mu0": dim(M=1, L=1, T=-2, I=-2),
+             "kB": dim(M=1, L=2, T=-2, Th=-1)}
 
 LAWS = {  # navn: likning — ALT fysikkinnhold ligger her, som data
     "newton2": "F = m * a", "weight": "W = m * g", "kinetic": "K = 0.5 * m * v**2", "potential": "U = m * g * h",
@@ -107,7 +159,42 @@ LAWS = {  # navn: likning — ALT fysikkinnhold ligger her, som data
     "signed_motion": "vs**2 = v0**2 + 2 * a * d",
     # termo
     "latent": "Qh = m * Lh", "stefan_boltzmann": "Prad = sigma * Ar * Tk**4",
+    # rotasjon og svingninger
+    "torque": "tau = F * rarm", "moment_point": "Imom = m * rarm**2", "ang_newton": "tau = Imom * alpha",
+    "rot_kinetic": "Krot = 0.5 * Imom * omega**2", "ang_momentum": "Lang = Imom * omega", "omega_freq": "omega = 2 * pi * f",
+    "v_omega": "v = omega * rarm", "ang_kin": "omega = omega0 + alpha * t", "radius_gyration": "Imom = m * rgyr**2",
+    "shm_vmax": "v = Amp * omega", "spring_period": "Tp = 2 * pi * sqrt(m / ks)",
+    # støt: bevist i Lean (movement-lean), se LEAN nedenfor
+    "effective_mass": "Meff = m2 * Imom / (Imom + m2 * barm**2)", "energy_transfer": "ftrans = 4 * m1 * m2 / (m1 + m2)**2",
+    "elastic_target": "vf2 = 2 * m1 * u1 / (m1 + m2)", "elastic_incoming": "vf1 = (m1 - m2) * u1 / (m1 + m2)",
+    # elektromagnetisme
+    "efield_point": "Ef = ke * Q / r**2", "force_efield": "F = Q * Ef", "potential_point": "Vv = ke * Q / r",
+    "efield_plates": "Ef = Vv / d", "lorentz": "F = Q * v * Bf", "wire_force": "F = Bf * I * Lw",
+    "b_wire": "Bf = mu0 * I / (2 * pi * r)", "solenoid": "Bf = mu0 * nturn * I", "flux": "Phi = Bf * Ar",
+    "faraday": "emf = Nt * Phi / t", "rc_time": "taurc = R * Cap", "series": "R = R1 + R2",
+    "parallel": "1 / R = 1 / R1 + 1 / R2", "inductor_energy": "EL = 0.5 * Lind * I**2", "cyclotron": "r = m * v / (Q * Bf)",
+    "joule": "P = I**2 * R",
+    # bølger, optikk og moderne fysikk
+    "doppler": "fo = f * cw / (cw - vsrc)", "magnification": "Mag = di / do", "image_height": "hi = Mag * ho",
+    "lens_power": "Dpow = 1 / fl", "grating": "dgr * sin(th1) = mord * lam", "string_wave": "cw = sqrt(Ften / mu_l)",
+    "photon_wavelength": "Eph = hP * c / lamph", "de_broglie": "lamph = hP / pq", "photoelectric": "Kmax = hP * nu - Wf",
+    # termodynamikk
+    "carnot": "eff = 1 - Tc / Tk", "conduction": "Pc = kcond * Ar * dT / d", "expansion": "dL = alphaL * Lw * dT",
+    "molecule_energy": "Kavg = 1.5 * kB * Tk", "rms_speed": "vrms = sqrt(3 * kB * Tk / mmol)", "entropy": "dS = Qh / Tk",
+    # gravitasjon og relativitet
+    "orbital_speed": "v**2 = G * Mc / Rorb", "escape_speed": "v**2 = 2 * G * Mc / Rorb", "surface_gravity": "gs = G * Mc / Rp**2",
+    "lorentz_factor": "gam = 1 / sqrt(1 - vrel**2 / c**2)", "time_dilation": "tdil = gam * t", "rest_energy": "Erest = m * c**2",
+    # kjernefysikk og væsker
+    "decay": "Nrem = N0 * exp(-0.6931471805599453 * t / thalf)",
+    "continuity": "A1 * v1f = A2 * v2f", "flow_rate": "Qv = Ar * v",
+    # mekanikk
+    "friction": "Ff = mu * Fn", "incline": "F = m * g * sin(th)", "avg_speed": "v = d / t", "free_fall": "h = 0.5 * g * t**2",
+    "power_force": "P = F * v",
 }
+
+# lover som er formelt bevist i Lean 4 (github.com/punnerud/movement-lean)
+LEAN = {"effective_mass": "Movement.rot_formula (effMass)", "energy_transfer": "Movement.energy_transfer_fraction",
+        "elastic_target": "Movement.elastic_formulas", "elastic_incoming": "Movement.elastic_formulas"}
 
 
 # ----------------------------------------------------------------------------- uttrykk: eval og dimensjoner
@@ -122,8 +209,10 @@ def _ev(node, env):
         a, b = _ev(node.left, env), _ev(node.right, env)
         return {ast.Add: lambda: a + b, ast.Sub: lambda: a - b, ast.Mult: lambda: a * b,
                 ast.Div: lambda: a / b, ast.Pow: lambda: a ** b}[type(node.op)]()
-    if isinstance(node, ast.Call) and node.func.id in ("sqrt", "sin", "cos"):
+    if isinstance(node, ast.Call) and node.func.id in ("sqrt", "sin", "cos", "exp"):
         x = _ev(node.args[0], env)
+        if node.func.id == "exp":
+            return math.exp(x) if x < 700 else float("inf")
         return {"sqrt": math.sqrt, "sin": math.sin, "cos": math.cos}[node.func.id](x) if x >= 0 or node.func.id != "sqrt" else float("nan")
     raise ValueError(f"ikke tillatt i lov: {ast.dump(node)[:60]}")
 
@@ -165,7 +254,7 @@ class Law:
         if _dim(self.lhs) != _dim(self.rhs):
             raise ValueError(f"{name}: dimensjonsfeil {_dim(self.lhs)} != {_dim(self.rhs)}")
         self.vars = sorted({n.id for side in (self.lhs, self.rhs) for n in ast.walk(side)
-                            if isinstance(n, ast.Name) and n.id not in CONST and n.id not in ("sqrt", "sin", "cos")})
+                            if isinstance(n, ast.Name) and n.id not in CONST and n.id not in ("sqrt", "sin", "cos", "exp")})
 
     def resid(self, env):
         l, r = _ev(self.lhs, env), _ev(self.rhs, env)
@@ -205,7 +294,15 @@ class Law:
                         b = mid
                     if abs(b - a) <= 1e-15 * max(abs(a), abs(b)):
                         break
-                out.append(0.5 * (a + b))
+                x0 = 0.5 * (a + b)
+                # fortegnsskifte over en pol (f.eks. 1/(cw - vsrc)) er ingen rot: krev at sidene faktisk er like
+                e0 = dict(env); e0[u] = x0
+                try:
+                    L0, R0 = _ev(self.lhs, e0), _ev(self.rhs, e0)
+                    if abs(L0 - R0) <= 1e-6 * max(abs(L0), abs(R0), 1e-300):
+                        out.append(x0)
+                except (ZeroDivisionError, OverflowError, ValueError):
+                    pass
             prev = (x, gx)
         return sorted(set(out))
 
