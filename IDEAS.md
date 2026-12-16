@@ -196,3 +196,12 @@ A transformer cannot be run backwards at the activation level, but a task can.
 - **CoT–program agreement as a filter.** Agreement is right 92–94 % of the time, so it can select training data
   without answer keys, or decide when to spend more samples.
 - **Statement-level `putback` inside edited functions** in `code_rretl.py`, so comments survive edits (LibCST-like).
+
+- **Decision trees over rRETL libraries.** Search proposes candidates, a chooser picks at each node, each step is
+  checked, and dead ends are backtracked. On synthetic physics problems the tree takes planning from 33.5 % to about
+  60 % correct, and search ranking alone beats the 1.7B LLM as the chooser. Next steps:
+  (1) use the LLM only where the search ranking is uncertain;
+  (2) train the node choices with RFT, using "reached the target without backtracking" as the verifier;
+  (3) embedding search and real-text problems (MMLU-Pro physics), where word matching fails;
+  (4) several different rRETL libraries in one tree (units, geometry, chemistry, code).
+
