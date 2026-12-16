@@ -58,7 +58,7 @@ def tool_text(rd, text, find=None):
     base = [c[0] for c in sv]
     trials = [base] + [[c[1] if i == k else base[i] for i, c in enumerate(sv)] for k in range(len(sv))]
     ls = rd["ls"]
-    first = None
+    first, n_try = None, 0
     for f, a in [(f, a) for f in tg for a in trials][:6]:
         given = {}
         for x, v in zip(vals, a):
@@ -66,16 +66,18 @@ def tool_text(rd, text, find=None):
                 given[v] = x
         val, plan = solve_with(given, f, text, scorer=lambda pp, n: ls.get(n, -9))
         if first is None:
-            first = (given, f, val, plan)
+            first = (given, f, val, plan, 0)
         if val is not None:
-            first = (given, f, val, plan); break
-    given, f, val, plan = first if first else ({}, None, None, None)
+            first = (given, f, val, plan, n_try); break
+        n_try += 1
+    given, f, val, plan, used = first if first else ({}, None, None, None, 0)
+    conf = "low" if val is None else ("high" if used == 0 else "medium")
     g = ", ".join(f"{v} = {x:.4g} {VARS[v][1]} ({VARS[v][0]})" for v, x in given.items()) or "none"
     fs = f"{f} ({VARS[f][0]}, {VARS[f][1]})" if f else "not found in the library"
     names = plan or sorted(ls, key=ls.get, reverse=True)[:3]
     laws = "; ".join(f"{n}: {LAWS[n]}" for n in names)
     vs = f"{f} = {val:.4g} {VARS[f][1]}" if val is not None else "none (no chain of laws connects these givens to the asked quantity)"
-    return f"\n<rretl_result>\ngiven: {g}\nfind: {fs}\nlaws: {laws}\nvalue: {vs}\n</rretl_result>\n"
+    return f"\n<rretl_result>\ngiven: {g}\nfind: {fs}\nlaws: {laws}\nvalue: {vs}\nconfidence: {conf}\n</rretl_result>\n"
 
 
 def _tool_job(args):
@@ -84,6 +86,22 @@ def _tool_job(args):
         return tool_text(rd, text, find)
     except Exception as e:  # verktøyet skal aldri velte samplingen
         return f"\n<rretl_result>\nerror: {type(e).__name__}\n</rretl_result>\n"
+
+
+def trunc_after_box(segs):
+    """Kutt sporet etter første fullstendige \\boxed{} fra modellen; lukk tenkingen og gi svaret kort."""
+    out, acc = [], ""
+    for text, tr in segs:
+        if tr:
+            k = text.find("\\boxed{")
+            if k >= 0:
+                b = last_boxed(text[:k] + text[k:].split("\n")[0] + "}" * 3)
+                cut = text[:k] + text[k:].split("\n")[0]
+                tail = "" if "</think>" in acc + cut else f"\n</think>\n\nThe final answer is \\boxed{{{b}}}."
+                out.append([cut + tail, 1])
+                return out
+        out.append([text, tr]); acc += text
+    return out
 
 
 # ---------------------------------------------------------------- retting
@@ -149,8 +167,9 @@ def readings(real, syn, others, lib):
 # ---------------------------------------------------------------- GPU: sampling med verktøy i løkka
 @app.function(image=img, volumes={"/cache": vol}, gpu="H100", cpu=16, memory=65536, timeout=5400)
 def sample_tool(model_path, items, rds, k=4, prefill_k=3, tool=True, max_total=3072, max_calls=3, temp=0.7,
-                keep_traces=False):
-    """items: {prompt, text (det mapperen leste), kind, gold}. prefill_k av k prøver starter med et verktøykall."""
+                keep_traces=False, tag=None, chunk=300):
+    """items: {prompt, text (det mapperen leste), kind, gold}. prefill_k av k prøver starter med et verktøykall.
+    Med tag lagres hver bit til /cache/tool_runs/<tag>_<n>.json; biter som finnes, hoppes over (kan gjenopptas)."""
     import multiprocessing as mp
     from vllm import LLM, SamplingParams
     vol.reload()
@@ -159,59 +178,66 @@ def sample_tool(model_path, items, rds, k=4, prefill_k=3, tool=True, max_total=3
     llm = LLM(model=model_path, dtype="bfloat16", max_model_len=8192, gpu_memory_utilization=0.9, seed=0,
               max_num_seqs=512, enable_prefix_caching=True)
     pool = mp.get_context("fork").Pool(15)
-    prompts = [chatml(it["prompt"] + (SHORT if tool else "")) for it in items]
-    st = []
-    for i in range(len(items)):
-        for j in range(k):
-            pre = tool and j < prefill_k
-            st.append({"i": i, "segs": [[PREFILL, 1]] if pre else [], "text": PREFILL if pre else "", "calls": int(pre),
-                       "done": False, "ntok": 0, "call_now": pre, "find": None})
-    tool_calls = 0
-    for rnd in range(max_calls + 2):
-        # verktøykall som venter
-        need = [s for s in st if s.get("call_now")]
-        if need:
-            fresh = [s for s in need if (s["find"], s["calls"] > 1) not in s.setdefault("asked", set()) or s["calls"] == 1]
-            res = dict(zip(map(id, fresh), pool.map(_tool_job, [(rds[items[s["i"]]["text"]], items[s["i"]]["text"], s["find"])
-                                                                   for s in fresh], chunksize=8)))
-            for s in need:
-                if id(s) in res:
-                    r = res[id(s)] + AFTER
-                else:   # samme kall en gang til: ikke gi et nytt svar, be modellen bruke det den har
-                    r = REPEAT
-                s["asked"].add((s["find"], True))
-                s["segs"].append([r, 0]); s["text"] += r; s["call_now"] = False
-            tool_calls += len(need)
-        act = [s for s in st if not s["done"]]
-        if not act:
-            break
-        sps = [SamplingParams(temperature=temp, top_p=0.95, max_tokens=max(16, max_total - s["ntok"]),
-                              stop=["</rretl>"] if tool else None, seed=1000 * s["i"] + idx + 7 * rnd)
-               for idx, s in enumerate(act)]
-        outs = llm.generate([prompts[s["i"]] + s["text"] for s in act], sps, use_tqdm=False)
-        for s, o in zip(act, outs):
-            c = o.outputs[0]
-            s["ntok"] += len(c.token_ids)
-            if tool and c.finish_reason == "stop" and c.stop_reason == "</rretl>" and s["calls"] < max_calls \
-                    and s["ntok"] < max_total - 64:
-                seg = c.text + "</rretl>"
-                call = c.text[c.text.rfind("<rretl>") + 7:] if "<rretl>" in c.text else ""
-                m = re.search(r"find\s*=\s*([A-Za-z_0-9]+)", call)
-                s["find"] = m.group(1) if m else None
-                s["segs"].append([seg, 1]); s["text"] += seg; s["calls"] += 1; s["call_now"] = True
-            else:
-                s["segs"].append([c.text, 1]); s["text"] += c.text; s["done"] = True
+    os.makedirs("/cache/tool_runs", exist_ok=True)
+    allres, tool_calls, example = [], 0, ""
+    for c0 in range(0, len(items), chunk):
+        path = f"/cache/tool_runs/{tag}_{c0 // chunk}.json" if tag else None
+        if path and os.path.exists(path):
+            allres += json.load(open(path)); continue
+        idxs = list(range(c0, min(len(items), c0 + chunk)))
+        prompts = {i: chatml(items[i]["prompt"] + (SHORT if tool else "")) for i in idxs}
+        st = []
+        for i in idxs:
+            for j in range(k):
+                pre = tool and j < prefill_k
+                st.append({"i": i, "segs": [[PREFILL, 1]] if pre else [], "text": PREFILL if pre else "", "calls": int(pre),
+                           "done": False, "ntok": 0, "call_now": pre, "find": None, "asked": set()})
+        for rnd in range(max_calls + 2):
+            need = [s for s in st if s.get("call_now")]
+            if need:
+                fresh = [s for s in need if (s["find"], True) not in s["asked"]]
+                res = dict(zip(map(id, fresh), pool.map(_tool_job, [(rds[items[s["i"]]["text"]], items[s["i"]]["text"], s["find"])
+                                                                       for s in fresh], chunksize=8)))
+                for s in need:
+                    r = res[id(s)] + AFTER if id(s) in res else REPEAT
+                    s["asked"].add((s["find"], True))
+                    s["segs"].append([r, 0]); s["text"] += r; s["call_now"] = False
+                tool_calls += len(need)
+            act = [s for s in st if not s["done"]]
+            if not act:
+                break
+            sps = [SamplingParams(temperature=temp, top_p=0.95, max_tokens=max(16, max_total - s["ntok"]),
+                                  stop=(["</rretl>"] if tool else []) + ["<|im_end|>", "<|endoftext|>", "<|im_start|>"],
+                                  stop_token_ids=[151645, 151643], seed=1000 * s["i"] + idx + 7 * rnd)
+                   for idx, s in enumerate(act)]
+            outs = llm.generate([prompts[s["i"]] + s["text"] for s in act], sps, use_tqdm=False)
+            for s, o in zip(act, outs):
+                c = o.outputs[0]
+                s["ntok"] += len(c.token_ids)
+                if tool and c.finish_reason == "stop" and c.stop_reason == "</rretl>" and s["calls"] < max_calls \
+                        and s["ntok"] < max_total - 64:
+                    seg = c.text + "</rretl>"
+                    call = c.text[c.text.rfind("<rretl>") + 7:] if "<rretl>" in c.text else ""
+                    m = re.search(r"find\s*=\s*([A-Za-z_0-9]+)", call)
+                    s["find"] = m.group(1) if m else None
+                    s["segs"].append([seg, 1]); s["text"] += seg; s["calls"] += 1; s["call_now"] = True
+                else:
+                    s["segs"].append([c.text, 1]); s["text"] += c.text; s["done"] = True
+        res = []
+        for s in st:
+            it = items[s["i"]]
+            ok = grade(it, s["text"])
+            r = {"i": s["i"], "ok": ok, "calls": s["calls"], "ntok": s["ntok"], "boxed": last_boxed(s["text"].split("</think>")[-1])}
+            if keep_traces and ok:
+                r["segs"] = [[t, int(m)] for t, m in s["segs"]]
+            res.append(r)
+        example = example or (st[0]["text"][:3000] if st else "")
+        allres += res
+        if path:
+            json.dump(res, open(path, "w")); vol.commit()
+        print(f"bit {c0 // chunk}: {len(res)} spor, {sum(r['ok'] for r in res)} riktige, {time.time() - t0:.0f}s", flush=True)
     pool.close()
-    res = []
-    for s in st:
-        it = items[s["i"]]
-        ok = grade(it, s["text"])
-        r = {"i": s["i"], "ok": ok, "calls": s["calls"], "ntok": s["ntok"], "boxed": last_boxed(s["text"].split("</think>")[-1])}
-        if keep_traces and ok:
-            r["segs"] = s["segs"]
-        res.append(r)
-    return {"res": res, "secs": time.time() - t0, "tool_calls": tool_calls,
-            "example": st[0]["text"][:3000] if st else ""}
+    return {"res": allres, "secs": time.time() - t0, "tool_calls": tool_calls, "example": example}
 
 
 # ---------------------------------------------------------------- datasett med maske for verktøysvar
@@ -295,16 +321,19 @@ def _eval_sets(real, syn_test, mm, mm_items):
 
 
 @app.local_entrypoint()
-def gen(k: int = 4, out: str = "/cache/rft_tool", limit: int = 0):
+def gen(k: int = 2, out: str = "/cache/rft_tool", limit: int = 0, n_syn: int = 600, n_camel: int = 700,
+        model: str = "/cache/ckpt/sft9_plan", tag: str = "gen1", max_total: int = 1536, prefill_k: int = 2):
     real, syn, syn_test, mm, mm_items, cot, lib, pool_syn, others = _data()
     rds = _readings(real, syn, others, lib)
     print(f"{len(rds)} lesninger", flush=True)
     items = [{"prompt": p["q"] + SYSTEM_SUFFIX, "text": p["q"], "kind": "syn", "gold": p["answer"]} for p in pool_syn] + \
             [{"prompt": it["q"] + SYSTEM_SUFFIX, "text": it["q"], "kind": "camel", "gold": it["a"]}
              for it in real if it["split"] == "train"]
+    items = items[:n_syn] + [it for it in items if it["kind"] == "camel"][:n_camel]
     if limit:
         items = items[:limit // 2] + items[-(limit // 2):]
-    R = sample_tool.remote("/cache/ckpt/sft9_plan", items, {it["text"]: rds[it["text"]] for it in items}, k=k, keep_traces=True)
+    R = sample_tool.remote(model, items, {it["text"]: rds[it["text"]] for it in items}, k=k, keep_traces=True,
+                           tag=None if limit else tag, max_total=max_total, prefill_k=prefill_k)
     print(f"sampling {R['secs']:.0f}s, {R['tool_calls']} verktøykall\n--- eksempel ---\n{R['example'][:1500]}\n---", flush=True)
     by = {}
     for r in R["res"]:
@@ -318,10 +347,11 @@ def gen(k: int = 4, out: str = "/cache/rft_tool", limit: int = 0):
         s["riktig, uten"] += sum(r["ok"] and r["calls"] == 0 for r in rs)
         good = sorted([r for r in rs if r["ok"]], key=lambda r: (-min(r["calls"], 1), r["ntok"]))
         for r in good[:2]:          # høyst to riktige spor per oppgave, verktøybruk og korte spor først
-            selected.append({"i": i, "prompt": items[i]["prompt"] + SHORT, "segs": r["segs"]})
+            selected.append({"i": i, "prompt": items[i]["prompt"] + SHORT, "segs": trunc_after_box(r["segs"])})
     print("sampling:", json.dumps(stats, ensure_ascii=False), flush=True)
     if limit:
         return
+    json.dump(selected, open(f"{DATA}/tool_selected_{tag}.json", "w"))
     B = build.remote([{"prompt": s["prompt"], "segs": s["segs"]} for s in selected], out)
     print("datasett:", B, flush=True)
     json.dump({"stats": stats, "build": B, "n_selected": len(selected), "example": R["example"]},
@@ -329,17 +359,21 @@ def gen(k: int = 4, out: str = "/cache/rft_tool", limit: int = 0):
 
 
 @app.local_entrypoint()
-def evaluate(new: str = "/cache/ckpt/sft10_tool", k: int = 4):
+def evaluate(new: str = "/cache/ckpt/sft10_tool", k: int = 2, n_camel: int = 300, max_total: int = 3072, which: str = "base,forced,new"):
     real, syn, syn_test, mm, mm_items, cot, lib, pool_syn, others = _data()
     rds = _readings(real, syn, others, lib)
     sets = _eval_sets(real, syn_test, mm, mm_items)
+    sets["camel holdt ute"] = sets["camel holdt ute"][:n_camel]
     items = [it for v in sets.values() for it in v]
     rsub = {it["text"]: rds[it["text"]] for it in items}
-    configs = {"sft9_plan uten verktøy": dict(model_path="/cache/ckpt/sft9_plan", tool=False, prefill_k=0),
-               "sft9_plan, tvunget verktøykall": dict(model_path="/cache/ckpt/sft9_plan", tool=True, prefill_k=k),
-               "sft10_tool, velger selv": dict(model_path=new, tool=True, prefill_k=0),
-               "sft10_tool uten verktøy": dict(model_path=new, tool=False, prefill_k=0)}
-    calls = {name: sample_tool.spawn(items=items, rds=rsub, k=k, **kw) for name, kw in configs.items()}
+    tagn = new.rstrip("/").split("/")[-1]
+    configs = {"base": ("sft9_plan uten verktøy", dict(model_path="/cache/ckpt/sft9_plan", tool=False, prefill_k=0)),
+               "forced": ("sft9_plan, tvunget verktøykall", dict(model_path="/cache/ckpt/sft9_plan", tool=True, prefill_k=k)),
+               "new": (f"{tagn}, velger selv", dict(model_path=new, tool=True, prefill_k=0)),
+               "new_notool": (f"{tagn} uten verktøy", dict(model_path=new, tool=False, prefill_k=0))}
+    configs = {configs[w][0]: dict(configs[w][1], tag=f"eval2_{w}_{tagn if w.startswith('new') else 'sft9'}")
+               for w in which.split(",")}
+    calls = {name: sample_tool.spawn(items=items, rds=rsub, k=k, max_total=max_total, **kw) for name, kw in configs.items()}
     out = {}
     for name, c in calls.items():
         R = c.get()
@@ -360,4 +394,5 @@ def evaluate(new: str = "/cache/ckpt/sft10_tool", k: int = 4):
         o["snitt tokens"] = round(sum(r["ntok"] for r in res) / len(res))
         out[name] = o
         print(name, json.dumps(o, ensure_ascii=False), flush=True)
+        json.dump(out, open(f"{DATA}/think_tool_eval_partial.json", "w"), indent=1, ensure_ascii=False)
     json.dump(out, open(f"{RESULTS_DIR}/{time.strftime('%Y%m%d-%H%M%S')}_think_tool_eval.json", "w"), indent=1, ensure_ascii=False)
