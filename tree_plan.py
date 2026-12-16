@@ -91,7 +91,7 @@ def node_prompt(p, u, cands, known):
             "any numbers. Answer with the letter only, within \\boxed{}.")
 
 
-def tree_search(p, use_llm=True, max_depth=3, k_cand=4):
+def tree_search(p, use_llm=True, max_depth=3, k_cand=4, ask_margin=None, scorer=None):
     """Generator: yield-er et nodespørsmål og mottar valgt indeks (eller None). Returnerer (lovnavn | None, statistikk)."""
     from physlib import LIB
     given = frozenset(p["given"]); qtok = _tok(p["q"])
@@ -101,11 +101,14 @@ def tree_search(p, use_llm=True, max_depth=3, k_cand=4):
         if depth > max_depth:
             return None
         cands = [n for n, L in LIB.items() if u in L.vars and n not in used and not (set(L.vars) & path)]
-        cands = sorted(cands, key=lambda n: -bm25(qtok, n))[:k_cand]
+        S = (lambda n: scorer(p, n)) if scorer else (lambda n: bm25(qtok, n))
+        cands = sorted(cands, key=lambda n: -S(n))[:k_cand]
         if not cands:
             return None
         order = list(cands)
-        if use_llm and len(cands) > 1:
+        sc = [S(c) for c in cands]
+        uncertain = len(cands) > 1 and (ask_margin is None or (sc[0] - sc[1]) / max(sc[0], 1e-9) < ask_margin)
+        if use_llm and uncertain:
             st["kall"] += 1
             i = yield node_prompt(p, u, cands, given | resolved)
             if i is not None and 0 <= i < len(cands):
@@ -129,10 +132,10 @@ def tree_search(p, use_llm=True, max_depth=3, k_cand=4):
     return (sorted(res[0]) if res else None), st
 
 
-def run_tree_local(probs, use_llm=False):
+def run_tree_local(probs, use_llm=False, scorer=None):
     out = []
     for p in probs:
-        g = tree_search(p, use_llm)
+        g = tree_search(p, use_llm, scorer=scorer)
         try:
             while True:
                 next(g)
@@ -141,9 +144,54 @@ def run_tree_local(probs, use_llm=False):
     return out
 
 
+# ---------- embedding-rangering (ingen LLM-valg): tekst -> lover/variabler ----------
+class EmbScorer:
+    """Rangerer kandidatlover med embeddings (BAAI/bge-small-en-v1.5).
+    mode='law' : cos(oppgavetekst, lovbeskrivelse)
+    mode='vars': snitt over lovens variabler av max cos(variabelbeskrivelse, setningsdel i oppgaven)
+                 (er størrelsene loven trenger nevnt i teksten?)
+    mode='mix' : vars + normalisert BM25"""
+    def __init__(self, mode="vars", device="cpu", model="BAAI/bge-small-en-v1.5"):
+        import torch
+        from transformers import AutoModel, AutoTokenizer
+        from physlib import LIB, VARS
+        self.torch, self.mode, self.device = torch, mode, device
+        self.tok = AutoTokenizer.from_pretrained(model); self.m = AutoModel.from_pretrained(model).to(device).eval()
+        self.law = dict(zip(LIB, self.embed([f"{n.replace('_', ' ')}: " + "; ".join(VARS[v][0] for v in LIB[n].vars) for n in LIB])))
+        self.var = dict(zip(VARS, self.embed([VARS[v][0] for v in VARS])))
+        self.cache = {}
+
+    def embed(self, texts, query=False):
+        torch = self.torch; out = []
+        pre = "Represent this sentence for searching relevant passages: " if query else ""
+        for i in range(0, len(texts), 64):
+            b = self.tok([pre + t for t in texts[i:i + 64]], padding=True, truncation=True, max_length=256, return_tensors="pt").to(self.device)
+            with torch.no_grad():
+                h = self.m(**b).last_hidden_state[:, 0]
+            out.append(torch.nn.functional.normalize(h, dim=-1))
+        return list(torch.cat(out))
+
+    def _problem(self, q):
+        if q not in self.cache:
+            parts = [x.strip() for x in re.split(r"[,.;?]| and ", q) if len(x.strip()) > 3]
+            self.cache[q] = (self.embed([q], query=True)[0], self.torch.stack(self.embed(parts)))
+        return self.cache[q]
+
+    def __call__(self, p, n):
+        from physlib import LIB
+        qv, parts = self._problem(p["q"])
+        if self.mode == "law":
+            return float(qv @ self.law[n])
+        vs = [v for v in LIB[n].vars]
+        sc = sum(float((parts @ self.var[v]).max()) for v in vs) / len(vs)
+        if self.mode == "mix":
+            sc += 0.05 * bm25(_tok(p["q"]), n)
+        return sc
+
+
 # ---------- GPU: planlegging + utførelse ----------
 @app.function(image=img, volumes={"/cache": vol}, gpu="H100", timeout=2 * 3600)
-def run(model_path, probs, max_plan=4, max_retry=3, think=2048, answer=256):
+def run(model_path, probs, max_plan=4, max_retry=3, think=2048, answer=256, modes=("rag", "tree_llm", "tree_rule")):
     from physlib import LIB
     from vllm import LLM, SamplingParams
 
@@ -186,7 +234,7 @@ def run(model_path, probs, max_plan=4, max_retry=3, think=2048, answer=256):
     plans, info = {}, {}
 
     # 1) RAG: planlegg med de 12 hentede lovene (maks max_plan forsøk, gjennomførbarhet sjekkes)
-    names_rag = [None] * n; tok_rag = [0] * n; pend = list(range(n))
+    names_rag = [None] * n; tok_rag = [0] * n; pend = list(range(n)) if "rag" in modes else []
     for _ in range(max_plan):
         if not pend:
             break
@@ -200,35 +248,40 @@ def run(model_path, probs, max_plan=4, max_retry=3, think=2048, answer=256):
             else:
                 names_rag[i] = [x for x in dict.fromkeys(nm) if x in LIB]
         pend = nxt
-    plans["rag"] = names_rag; info["rag"] = {"plan-tokens": tok_rag}
+    if "rag" in modes:
+        plans["rag"] = names_rag; info["rag"] = {"plan-tokens": tok_rag}
 
-    # 2) Beslutningstre med LLM i nodene (alle oppgaver i parallell, ett nodespørsmål per runde)
-    gens = [tree_search(p, use_llm=True) for p in probs]
-    res = [None] * n; pending = {}; node_tok = [0] * n
-    for i, g in enumerate(gens):
-        try:
-            pending[i] = next(g)
-        except StopIteration as e:
-            res[i] = e.value
-    while pending:
-        idx = list(pending)
-        texts, ntok = gen_forced([pending[i] for i in idx], 512, "The answer is \\boxed{", extra=8)
-        nxt = {}
-        for i, t, nt in zip(idx, texts, ntok):
-            node_tok[i] += nt
-            m = re.search(r"[A-D]", boxed(t.split("</think>")[-1]) or "")
+    # 2) Beslutningstre med LLM i nodene (alle oppgaver i parallell, ett nodespørsmål per runde).
+    #    tree_hybrid_X: LLM-en spørres bare når søkets to beste kandidater er nesten like (relativ margin < X).
+    for mode in [m for m in modes if m.startswith("tree_llm") or m.startswith("tree_hybrid")]:
+        margin = float(mode.split("_")[-1]) if mode.startswith("tree_hybrid") else None
+        gens = [tree_search(p, use_llm=True, ask_margin=margin) for p in probs]
+        res = [None] * n; pending = {}; node_tok = [0] * n
+        for i, g in enumerate(gens):
             try:
-                nxt[i] = gens[i].send("ABCD".index(m.group()) if m else None)
+                pending[i] = next(g)
             except StopIteration as e:
                 res[i] = e.value
-        pending = nxt
-    plans["tree_llm"] = [r[0] for r in res]
-    info["tree_llm"] = {"kall": [r[1]["kall"] for r in res], "tilbakesteg": [r[1]["tilbakesteg"] for r in res], "plan-tokens": node_tok}
+        while pending:
+            idx = list(pending)
+            texts, ntok = gen_forced([pending[i] for i in idx], 512, "The answer is \\boxed{", extra=8)
+            nxt = {}
+            for i, t, nt in zip(idx, texts, ntok):
+                node_tok[i] += nt
+                m = re.search(r"[A-D]", boxed(t.split("</think>")[-1]) or "")
+                try:
+                    nxt[i] = gens[i].send("ABCD".index(m.group()) if m else None)
+                except StopIteration as e:
+                    res[i] = e.value
+            pending = nxt
+        plans[mode] = [r[0] for r in res]
+        info[mode] = {"kall": [r[1]["kall"] for r in res], "tilbakesteg": [r[1]["tilbakesteg"] for r in res], "plan-tokens": node_tok}
 
     # 3) Samme tre med fast regel (kontroll)
-    rr = run_tree_local(probs, use_llm=False)
-    plans["tree_rule"] = [r[0] for r in rr]
-    info["tree_rule"] = {"tilbakesteg": [r[1]["tilbakesteg"] for r in rr]}
+    if "tree_rule" in modes:
+        rr = run_tree_local(probs, use_llm=False)
+        plans["tree_rule"] = [r[0] for r in rr]
+        info["tree_rule"] = {"tilbakesteg": [r[1]["tilbakesteg"] for r in rr]}
 
     # utførelse: parallelle sub-LLM-er per bølge, validering mot loven (samme som plan_split.py)
     jobs = []  # (mode, pi, waves)
@@ -261,13 +314,13 @@ def run(model_path, probs, max_plan=4, max_retry=3, think=2048, answer=256):
 
 
 @app.local_entrypoint()
-def main(model: str = "/cache/ckpt/sft9_plan", n: int = 200, seed: int = 0):
+def main(model: str = "/cache/ckpt/sft9_plan", n: int = 200, seed: int = 0, modes: str = "rag,tree_llm,tree_rule", tag: str = ""):
     from physlib import LIB
     rng = random.Random(seed)
     probs = [make_tree_problem(rng, width=rng.choice([2, 3])) for _ in range(n)]  # samme 200 testoppgaver
     true = [{x for w in p["waves"] for x, _ in w} for p in probs]
     print("søk top-12 inneholder alle riktige lover:", sum(t <= set(retrieve(p["q"], 12)) for p, t in zip(probs, true)) / n * 100, "%")
-    r = run.remote(model, probs)
+    r = run.remote(model, probs, modes=tuple(modes.split(",")))
     gold = [p["answer"] for p in probs]
     out = {}
     for m, pl in r["plans"].items():
@@ -281,4 +334,4 @@ def main(model: str = "/cache/ckpt/sft9_plan", n: int = 200, seed: int = 0):
         out[m] = st
         print(m, json.dumps(st, ensure_ascii=False))
     print("GPU-sekunder:", round(r["secs"]))
-    json.dump({"stats": out, "model": model, "n": n}, open(f"{RESULTS_DIR}/{time.strftime('%Y%m%d-%H%M%S')}_tree_plan.json", "w"), indent=1, ensure_ascii=False)
+    json.dump({"stats": out, "model": model, "n": n}, open(f"{RESULTS_DIR}/{time.strftime('%Y%m%d-%H%M%S')}_tree_plan{tag}.json", "w"), indent=1, ensure_ascii=False)

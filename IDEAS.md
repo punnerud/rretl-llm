@@ -205,3 +205,8 @@ A transformer cannot be run backwards at the activation level, but a task can.
   (3) embedding search and real-text problems (MMLU-Pro physics), where word matching fails;
   (4) several different rRETL libraries in one tree (units, geometry, chemistry, code).
 
+- **Reversible simulators with minimal residuals.** In the integer collision simulator the rounding remainder can be
+  recomputed (a congruence), so the only residual is one bit per ambiguous event. Natural Lean theorems: "the floored
+  elastic collision is injective on ℤ²", and "rewind ∘ step = id given the flag bits". Next steps: 2D/3D, rotation
+  (effective mass), and the simulator as an answer key for LLM questions about the past ("what was v 500 steps ago?").
+
