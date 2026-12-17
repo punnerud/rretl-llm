@@ -129,6 +129,7 @@ colouring with the same code. A learned prior cuts the median search from 22 nod
 | `tree_plan.py` | rRETL as a decision tree: retrieval, small multiple-choice node questions, backtracking; RAG planner; hybrid and embedding choosers |
 | `mmlu_tree.py` | The decision tree on MMLU-Pro physics: embedding search, LLM extraction only, tree computes |
 | `mapper.py` | Teacher labelling, student hidden states, linear mappers into the library embedding space, evaluation (synthetic, camel, MMLU-Pro) |
+| `lexicon.py` | Word/phrase lexicon and validator; measures replacing subword tokens with one looked-up vector per word or phrase. With no training, giving every word or phrase one vector (the mean of its token embeddings) halves the input length (81 → 39 positions on camel-ai/physics), while the answer NLL rises only 0.8 % (0.852 → 0.859). Dictionary glosses (WordNet first sense) make it worse in every form (NLL 0.90–1.01), because the first sense is often wrong in physics. |
 | `rretl_tool.py` | Standalone tool loop (transformers), with the gate; `python rretl_tool.py "question"` |
 | `think_tool.py` | Tool-use protocol, sampling with the mapper in the loop, masked SFT data, evaluation |
 | `rev_sim.py` | Reversible collision simulator with minimal rRETL residuals, checked against the movement-lean theorems |
