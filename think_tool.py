@@ -529,3 +529,43 @@ def export():
     rr = random.Random(1)
     keep = ("q", "spans", "span_y", "tgt_y", "law_y", "split")
     print(export_mapper.remote([{k: it[k] for k in keep} for it in real], [{k: it[k] for k in keep if k in it} for it in syn], lib))
+
+
+# ---------------------------------------------------------------- port: tilby verktøyet bare når lesningen gir en verdi
+@app.local_entrypoint()
+def gate(new: str = "/cache/ckpt/sft11_tool", k: int = 2, n_camel: int = 300, max_total: int = 3072):
+    """Porten avgjøres FØR generering, fra lesningen alene: verktøyets konfidens (high/medium = verdi funnet, low = ingen).
+    Med port: oppgaver med verdi kjøres med verktøy, resten uten (vanlig prompt). Begge kjøringene finnes som bufrede
+    biter (eval2_new_*, eval2_new_notool_*); den uten verktøy kjøres her hvis den mangler."""
+    from collections import Counter
+    real, syn, syn_test, mm, mm_items, cot, lib, pool_syn, others = _data()
+    rds = _readings(real, syn, others, lib)
+    sets = _eval_sets(real, syn_test, mm, mm_items)
+    sets["camel holdt ute"] = sets["camel holdt ute"][:n_camel]
+    items = [it for v in sets.values() for it in v]
+    conf = [re.search(r"confidence: (\w+)", _tool_job((rds[it["text"]], it["text"], None))).group(1) for it in items]
+    tagn = new.rstrip("/").split("/")[-1]
+    R = {}
+    for w in ("new", "new_notool"):
+        R[w] = sample_tool.remote(new, items, {it["text"]: rds[it["text"]] for it in items}, k=k, tool=(w == "new"),
+                                  prefill_k=0, max_total=max_total, tag=f"eval2_{w}_{tagn}")["res"]
+    out = {}
+    policies = {"alltid verktøy": lambda c: True, "aldri verktøy": lambda c: False,
+                "port: verdi funnet (high/medium)": lambda c: c in ("high", "medium"), "port: bare high": lambda c: c == "high"}
+    start = 0
+    for sname, v in sets.items():
+        idx = range(start, start + len(v)); start += len(v)
+        o = {"konfidens": dict(Counter(conf[i] for i in idx))}
+        for pn, f in policies.items():
+            rs = [r for w in ("new", "new_notool") for r in R[w] if r["i"] in idx and f(conf[r["i"]]) == (w == "new")]
+            o[pn] = f"{100 * sum(r['ok'] for r in rs) / len(rs):.1f} %"
+            if sname.startswith("MMLU"):
+                maj = 0
+                for i in idx:
+                    ri = [r for r in rs if r["i"] == i]
+                    b = Counter(r["boxed"] for r in ri if r["boxed"]).most_common(1)
+                    maj += any(r["ok"] for r in ri if b and r["boxed"] == b[0][0])
+                o[pn + ", flertall"] = f"{100 * maj / len(v):.1f} %"
+        out[sname] = o
+        print(sname, json.dumps(o, ensure_ascii=False), flush=True)
+    json.dump(out, open(f"{RESULTS_DIR}/{time.strftime('%Y%m%d-%H%M%S')}_think_tool_gate.json", "w"), indent=1, ensure_ascii=False)
