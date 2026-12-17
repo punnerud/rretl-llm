@@ -500,3 +500,32 @@ def robust(models: str = "/cache/ckpt/sft10_tool,/cache/ckpt/sft11_tool", k: int
                                  "snitt tokens": round(sum(r["ntok"] for r in res) / len(res))}
         print(m, json.dumps(out[m.split("/")[-1]], ensure_ascii=False), flush=True)
     json.dump(out, open(f"{RESULTS_DIR}/{time.strftime('%Y%m%d-%H%M%S')}_think_tool_robust.json", "w"), indent=1, ensure_ascii=False)
+
+
+# ---------------------------------------------------------------- eksport av mapperen (for publisering)
+@app.function(image=img, volumes={"/cache": vol}, gpu="H100", memory=49152, timeout=3600)
+def export_mapper(real, syn, lib, out="/cache/hf_tool/mapper.npz"):
+    """Samme fulle mapper som i readings (camel-trening + syntetisk), lagret som npz."""
+    import numpy as np
+    import mapper as MP
+    vol.reload()
+    allitems = real + syn
+    S = MP.student.local("/cache/ckpt/sft9_plan", [{"q": it["q"], "spans": it["spans"]} for it in allitems], layers=(7, 14, 21, 28))
+    for it, sh, th in zip(allitems, S["span"], S["tgt"]):
+        it["span_h"], it["tgt_h"] = sh, th
+    keys = ("span_h", "span_y", "tgt_h", "tgt_y", "law_y", "split")
+    W = MP.train.local([{k: it[k] for k in keys} for it in allitems], lib, cols=TWO, robust=True)
+    os.makedirs(os.path.dirname(out), exist_ok=True)
+    np.savez(out, **{k: v for k, v in W["W"].items()}, scale=W["scale"], mu=W["mu"], sd=W["sd"], cols=W["cols"],
+             clip=W["clip"], Ev=np.asarray(lib["Ev"]), El=np.asarray(lib["El"]),
+             vars=np.array(lib["vars"]), laws=np.array(lib["laws"]), layers=np.array([7, 14, 21, 28]))
+    vol.commit()
+    return {"final_loss": W["final_loss"], "dims": int(len(W["cols"]))}
+
+
+@app.local_entrypoint()
+def export():
+    real, syn, syn_test, mm, mm_items, cot, lib, pool_syn, others = _data()
+    rr = random.Random(1)
+    keep = ("q", "spans", "span_y", "tgt_y", "law_y", "split")
+    print(export_mapper.remote([{k: it[k] for k in keep} for it in real], [{k: it[k] for k in keep if k in it} for it in syn], lib))
