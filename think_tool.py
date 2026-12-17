@@ -80,6 +80,32 @@ def tool_text(rd, text, find=None):
     return f"\n<rretl_result>\ngiven: {g}\nfind: {fs}\nlaws: {laws}\nvalue: {vs}\nconfidence: {conf}\n</rretl_result>\n"
 
 
+def corrupt(rd, seed):
+    """En plausibel feillesning: bytt variablene mellom to tall, eller sett et annet mål først. Verktøyet regner
+    deretter ærlig videre på den feile lesningen (konfidensen settes av verktøyet selv, ikke her)."""
+    r = random.Random(seed)
+    rd = {"spans": [list(c) for c in rd["spans"]], "tg": list(rd["tg"]), "ls": dict(rd["ls"])}
+    ops = (["swap"] if len(rd["spans"]) >= 2 else []) + (["target"] if len(rd["tg"]) >= 2 else [])
+    op = r.choice(ops) if ops else None
+    if op == "swap":
+        pairs = [(a, b) for a in range(len(rd["spans"])) for b in range(a + 1, len(rd["spans"]))
+                 if rd["spans"][a][0] != rd["spans"][b][0]] or [(0, 1)]
+        a, b = r.choice(pairs)
+        rd["spans"][a], rd["spans"][b] = rd["spans"][b], rd["spans"][a]
+    elif op == "target":
+        rd["tg"] = rd["tg"][1:] + rd["tg"][:1]
+    return rd
+
+
+def tool_was_right(item, segs):
+    """Rett verktøyets verdi (første verktøysvar i sporet) som om den var modellens svar."""
+    for text, tr in segs:
+        if not tr and "value:" in text:
+            v = text.split("value:")[1].split("\n")[0]
+            return "none" not in v and grade(item, "</think>\\boxed{" + v.split("=")[-1] + "}")
+    return False
+
+
 def _tool_job(args):
     rd, text, find = args
     try:
@@ -196,7 +222,7 @@ def sample_tool(model_path, items, rds, k=4, prefill_k=3, tool=True, max_total=3
             need = [s for s in st if s.get("call_now")]
             if need:
                 fresh = [s for s in need if (s["find"], True) not in s["asked"]]
-                res = dict(zip(map(id, fresh), pool.map(_tool_job, [(rds[items[s["i"]]["text"]], items[s["i"]]["text"], s["find"])
+                res = dict(zip(map(id, fresh), pool.map(_tool_job, [(rds[items[s["i"]].get("rkey", items[s["i"]]["text"])], items[s["i"]]["text"], s["find"])
                                                                        for s in fresh], chunksize=8)))
                 for s in need:
                     r = res[id(s)] + AFTER if id(s) in res else REPEAT
@@ -227,7 +253,8 @@ def sample_tool(model_path, items, rds, k=4, prefill_k=3, tool=True, max_total=3
         for s in st:
             it = items[s["i"]]
             ok = grade(it, s["text"])
-            r = {"i": s["i"], "ok": ok, "calls": s["calls"], "ntok": s["ntok"], "boxed": last_boxed(s["text"].split("</think>")[-1])}
+            r = {"i": s["i"], "ok": ok, "calls": s["calls"], "ntok": s["ntok"], "boxed": last_boxed(s["text"].split("</think>")[-1]),
+                 "tool_ok": tool_was_right(it, s["segs"])}
             if keep_traces and ok:
                 r["segs"] = [[t, int(m)] for t, m in s["segs"]]
             res.append(r)
@@ -396,3 +423,80 @@ def evaluate(new: str = "/cache/ckpt/sft10_tool", k: int = 2, n_camel: int = 300
         print(name, json.dumps(o, ensure_ascii=False), flush=True)
         json.dump(out, open(f"{DATA}/think_tool_eval_partial.json", "w"), indent=1, ensure_ascii=False)
     json.dump(out, open(f"{RESULTS_DIR}/{time.strftime('%Y%m%d-%H%M%S')}_think_tool_eval.json", "w"), indent=1, ensure_ascii=False)
+
+
+# ---------------------------------------------------------------- runde 2: spor der verktøyet tar feil
+@app.local_entrypoint()
+def gen2(model: str = "/cache/ckpt/sft10_tool", k: int = 3, n_syn_bad: int = 600, n_syn_ok: int = 200,
+         n_camel: int = 700, tag: str = "gen2", max_total: int = 1536, out: str = "/cache/rft_tool2",
+         prev: str = "gen1"):
+    """Nye oppgaver (ikke brukt i gen1): syntetiske med ødelagt lesning, syntetiske med ærlig lesning og camel med
+    ekte (kryss-tilpasset) lesning, der mapperen ofte tar feil. Vi beholder riktige spor og prioriterer dem der
+    modellen svarte riktig selv om verktøyets verdi var feil. Datasettet = gen1 + gen2 + repetisjon."""
+    real, syn, syn_test, mm, mm_items, cot, lib, pool_syn, others = _data()
+    rds = _readings(real, syn, others, lib)
+    items, rsub = [], {}
+    for j, p in enumerate(pool_syn[600:600 + n_syn_bad + n_syn_ok]):
+        it = {"prompt": p["q"] + SYSTEM_SUFFIX, "text": p["q"], "kind": "syn", "gold": p["answer"]}
+        if j < n_syn_bad:
+            it["rkey"] = p["q"] + "\u0000bad"; rsub[it["rkey"]] = corrupt(rds[p["q"]], j)
+        else:
+            rsub[p["q"]] = rds[p["q"]]
+        items.append(it)
+    camel = [it for it in real if it["split"] == "train"][700:700 + n_camel]
+    for it in camel:
+        items.append({"prompt": it["q"] + SYSTEM_SUFFIX, "text": it["q"], "kind": "camel", "gold": it["a"]})
+        rsub[it["q"]] = rds[it["q"]]
+    R = sample_tool.remote(model, items, rsub, k=k, keep_traces=True, tag=tag, max_total=max_total, prefill_k=0)
+    print(f"sampling {R['secs']:.0f}s, {R['tool_calls']} verktøykall", flush=True)
+    by = {}
+    for r in R["res"]:
+        by.setdefault(r["i"], []).append(r)
+    selected, stats = [], {}
+    for i, rs in by.items():
+        it = items[i]
+        grp = "syn, ødelagt lesning" if "rkey" in it else ("syn, ærlig lesning" if it["kind"] == "syn" else "camel")
+        s = stats.setdefault(grp, {"oppgaver": 0, "minst én riktig": 0, "riktige spor": 0, "riktig mot feil verktøy": 0,
+                                   "spor der verktøyet var feil": 0})
+        s["oppgaver"] += 1; s["minst én riktig"] += any(r["ok"] for r in rs)
+        good = [r for r in rs if r["ok"]]
+        for r in good:
+            r["tool_ok"] = tool_was_right(it, r["segs"])
+        s["riktige spor"] += len(good); s["riktig mot feil verktøy"] += sum(not r["tool_ok"] for r in good)
+        good.sort(key=lambda r: (r["tool_ok"], r["ntok"]))   # overstyring av feil verktøy først, så korte
+        for r in good[:2]:
+            selected.append({"i": i, "prompt": it["prompt"] + SHORT, "segs": trunc_after_box(r["segs"]),
+                             "tool_ok": r["tool_ok"], "grp": grp})
+    print("sampling:", json.dumps(stats, ensure_ascii=False), flush=True)
+    json.dump(selected, open(f"{DATA}/tool_selected_{tag}.json", "w"))
+    old = json.load(open(f"{DATA}/tool_selected_{prev}.json"))
+    B = build.remote([{"prompt": s["prompt"], "segs": s["segs"]} for s in old + selected], out)
+    print("datasett:", B, flush=True)
+    json.dump({"stats": stats, "build": B, "n_selected": len(selected), "n_prev": len(old),
+               "n_override": sum(not s["tool_ok"] for s in selected)},
+              open(f"{RESULTS_DIR}/{time.strftime('%Y%m%d-%H%M%S')}_think_tool_gen2.json", "w"), indent=1, ensure_ascii=False)
+
+
+@app.local_entrypoint()
+def robust(models: str = "/cache/ckpt/sft10_tool,/cache/ckpt/sft11_tool", k: int = 2, max_total: int = 3072):
+    """De 200 holdt-ute syntetiske oppgavene, men med ødelagt lesning: hvor ofte svarer modellen riktig likevel?"""
+    real, syn, syn_test, mm, mm_items, cot, lib, pool_syn, others = _data()
+    rds = _readings(real, syn, others, lib)
+    items, rsub = [], {}
+    for j, it in enumerate(syn_test):
+        q = it["p"]["q"]
+        items.append({"prompt": q + SYSTEM_SUFFIX, "text": q, "kind": "syn", "gold": it["p"]["answer"], "rkey": q + "\u0000bad"})
+        rsub[q + "\u0000bad"] = corrupt(rds[q], 10_000 + j)
+    calls = {m: sample_tool.spawn(m, items, rsub, k=k, prefill_k=0, max_total=max_total, keep_traces=True,
+                                  tag=f"robust_{m.rstrip('/').split('/')[-1]}") for m in models.split(",")}
+    out = {}
+    for m, c in calls.items():
+        res = c.get()["res"]
+        okr = [r for r in res if r["ok"]]
+        bad = [r for r in res if not r["tool_ok"]]
+        out[m.split("/")[-1]] = {"riktig": f"{100 * len(okr) / len(res):.1f} %",
+                                 "spor der verktøyverdien var feil": len(bad),
+                                 "riktig i disse": f"{100 * sum(r['ok'] for r in bad) / max(1, len(bad)):.1f} %",
+                                 "snitt tokens": round(sum(r["ntok"] for r in res) / len(res))}
+        print(m, json.dumps(out[m.split("/")[-1]], ensure_ascii=False), flush=True)
+    json.dump(out, open(f"{RESULTS_DIR}/{time.strftime('%Y%m%d-%H%M%S')}_think_tool_robust.json", "w"), indent=1, ensure_ascii=False)
