@@ -256,7 +256,7 @@ The setup is the same as §4.2, but the teacher is only used for the KL target d
 - During training, the memory moved closer to the teacher's distribution (KL 0.525 vs 0.558 per sense), but the
   control moved closer still (0.506). The memory added capacity, not knowledge.
 
-## 6. RFS for variable binding, and softmax×RFS (`rfs_bind.py`)
+## 5. RFS for variable binding, and softmax×RFS (`rfs_bind.py`)
 
 This test asks whether the binding "which number is which variable" can be learned from answer correctness alone,
 through a hard choice. That is the step where the tool loop was weakest.
@@ -299,7 +299,7 @@ Answer accuracy within 3 %, mean ± s.d. over seeds:
 - The residual θ = x − round(x) that shapes the gradient is the same quantity rRETL stores to make rounding
   reversible.
 
-## 7. Pointer protocol for the tool loop (`ptr_tool.py`)
+## 6. Pointer protocol for the tool loop (`ptr_tool.py`)
 
 This idea comes from [pyspell](https://github.com/punnerud/pyspell): the model points, the system copies.
 
@@ -338,7 +338,7 @@ Accuracy per trace (k = 2), with the tool always offered:
 
   Both are needed before this is a model to publish.
 
-## 8. Lessons
+## 7. Lessons
 
 - **Always run the "same capacity, no information" control.** In this series it removed three apparent gains:
   - the camel ontology gain (§2.1);
@@ -366,5 +366,5 @@ All scripts run on [Modal](https://modal.com) with one H100. Each writes checkpo
 | `teacher_map.py` | §4.1 |
 | `teacher_mc.py` (`--seed`, `--n-hold`, `--n-mmlu`, `--n-other`) | §4.2, §4.3 |
 | `teacher_onto.py`, `teacher_mem.py` | §4.4 |
-| `rfs_bind.py` (`--modes sup,soft,ste,rfs,srfs,anneal --epochs 400/2000`) | §6 |
-| `ptr_tool.py` (`gen`, then SFT, then `evaluate`) | §7 |
+| `rfs_bind.py` (`--modes sup,soft,ste,rfs,srfs,anneal --epochs 400/2000`) | §5 |
+| `ptr_tool.py` (`gen`, then SFT, then `evaluate`) | §6 |
