@@ -24,6 +24,41 @@ Model: **[punnerud/Qwen3-1.7B-RFT-Reasoner](https://huggingface.co/punnerud/Qwen
 
 ---
 
+## Main findings
+
+1. **A frozen 1.7B model can borrow a larger model's knowledge through a narrow channel, but only while the larger
+   model reads the actual question.**
+   - **Setup:** Qwen3-8B reads the same prompt. A rank-256 mapper adds its layer-18 states into the 1.7B model's residual
+     stream. Only the mapper is trained.
+   - **Result:** against a control that feeds the 1.7B model's own states through the same mapper, accuracy rises by
+     +4.3 / +6.2 / +5.4 points on held-out MMLU / MMLU-Pro physics / MMLU-Pro other subjects. These are 1000 / 1181 /
+     2500 questions; every 95 % interval excludes zero, and the result replicates with a new seed.
+   - **Size of the effect:** about 33–51 % of the gap to the larger model is closed.
+2. **Stored knowledge from the larger model does not transfer.** Two forms were tested, and neither beats its
+   control:
+   - the mean teacher state per word sense,
+   - a memory of 400k paired states at word, sentence and question level.
+
+   What transfers is the larger model's computation on the specific question.
+3. **A pointer protocol makes tool use robust to wrong tool readings.**
+   - **How it works:** the tool numbers the quantities in the question (`@1`, `@2`, …). The model corrects a wrong
+     reading by pointing (`<rretl>m=@4; a=@1; find=F</rretl>`), and the system copies the values.
+   - **Result:** with a corrupted reading, accuracy goes from 4 % to 51 %.
+4. **RFS for hard discrete choices.** Variable binding can be learned from answer correctness alone.
+   - The RFS gradient (round rotated 45° → triangle wave → first Fourier term) clearly beats the straight-through
+     estimator.
+   - Combined with the softmax gradient (**softmax×RFS**), it learns as well as a soft relaxation while the forward
+     choice stays hard and exact, as a symbolic tool needs.
+5. **Most input-side gains are style.** In this series, three apparent gains disappeared against a
+   same-capacity control:
+   - word senses on camel,
+   - typed ontology relations,
+   - stored teacher memory.
+
+Details, tables and caveats: **[FINDINGS.md](FINDINGS.md)**.
+
+---
+
 ## Results
 
 All numbers come from our own runs. Unless stated otherwise: temperature 0.6, top-p 0.95, a 4k-token thinking budget,
