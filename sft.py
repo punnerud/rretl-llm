@@ -348,7 +348,7 @@ def train(cfg: dict):
     wall = time.time() - t_start
     return {"cfg": cfg, "log": log, "steps_done": len(log), "tokens": ntok_total, "wall_s": wall,
             "tok_per_s": ntok_total / (time.time() - t0), "peak_mem_gb": torch.cuda.max_memory_allocated() / 1e9,
-            "ckpt": outdir}
+            "gpu": torch.cuda.get_device_name(0), "gpu_hours": round(wall / 3600, 3), "ckpt": outdir}
 
 
 # ----------------------------------------------------------------------------- eval
@@ -572,7 +572,7 @@ def evaluate(model_path: str, suite: str = "code", max_tokens: int = 4096, tempe
         d["acc"] = d["correct"] / d["n"]
         d["mean_gen_tokens"] = d.pop("gen_tokens") / d["n"]
     wall = time.time() - t0
-    return {"model": model_path, "suite": suite, "n_samples": n_samples, "tree": tree, "per_task": per, "rows": rows, "wall_s": wall}
+    return {"model": model_path, "suite": suite, "n_samples": n_samples, "tree": tree, "per_task": per, "rows": rows, "wall_s": wall, "gpu_hours": round(wall / 3600, 3)}
 
 
 # ----------------------------------------------------------------------------- entrypoints
@@ -597,7 +597,7 @@ def train_entry(name: str = "sft1", lr: float = 3e-5, epochs: int = 1, max_minut
     path = f"{RESULTS_DIR}/{time.strftime('%Y%m%d-%H%M%S')}_train_{name}.json"
     json.dump(r, open(path, "w"), indent=1)
     print(f"ferdig: {r['steps_done']} steg, {r['tokens']:,} tokens, {r['tok_per_s']:,.0f} tok/s, "
-          f"{r['peak_mem_gb']:.1f} GB, siste loss {r['log'][-1]['loss']:.4f} -> {path}")
+          f"{r['peak_mem_gb']:.1f} GB, {r['gpu_hours']:.2f} GPU-timer på {r['gpu']}, siste loss {r['log'][-1]['loss']:.4f} -> {path}")
 
 
 @app.local_entrypoint()
@@ -613,4 +613,4 @@ def eval_entry(model: str = BASE, tag: str = "base", suite: str = "code", max_to
     for k, d in r["per_task"].items():
         print(f"{tag} {k}: acc {d['acc']:.3f} (n={d['n']}, uten svar {d['no_answer']}, avkuttet {d['trunc']}, "
               f"snitt {d['mean_gen_tokens']:.0f} tok)")
-    print(f"-> {path}")
+    print(f"{r['gpu_hours']:.2f} GPU-timer -> {path}")
