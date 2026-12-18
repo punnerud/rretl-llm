@@ -166,7 +166,7 @@ def make_trace(prompt, text, rd, binds, target, gold_check):
 
 
 @app.function(image=img, volumes={"/cache": vol}, gpu="H100", cpu=16, memory=65536, timeout=5400)
-def sample(model_path, items, rds, k=2, max_total=3072, max_calls=3, temp=0.7, tag=None, chunk=300):
+def sample(model_path, items, rds, k=2, max_total=3072, max_calls=3, temp=0.7, tag=None, chunk=300, tool=True):
     """Som think_tool.sample_tool (uten prefill), men verktøykall kan inneholde pekere."""
     import multiprocessing as mp
     from vllm import LLM, SamplingParams
@@ -183,7 +183,7 @@ def sample(model_path, items, rds, k=2, max_total=3072, max_calls=3, temp=0.7, t
         if path and os.path.exists(path):
             allres += json.load(open(path)); continue
         idxs = list(range(c0, min(len(items), c0 + chunk)))
-        prompts = {i: chatml(items[i]["prompt"] + SHORT) for i in idxs}
+        prompts = {i: chatml(items[i]["prompt"] + (SHORT if tool else "")) for i in idxs}
         st = [{"i": i, "segs": [], "text": "", "calls": 0, "done": False, "ntok": 0, "call_now": False, "find": None,
                "binds": None, "asked": set()} for i in idxs for _ in range(k)]
         for rnd in range(max_calls + 2):
@@ -200,7 +200,7 @@ def sample(model_path, items, rds, k=2, max_total=3072, max_calls=3, temp=0.7, t
             if not act:
                 break
             sps = [SamplingParams(temperature=temp, top_p=0.95, max_tokens=max(16, max_total - s["ntok"]),
-                                  stop=["</rretl>", "<|im_end|>", "<|endoftext|>", "<|im_start|>"],
+                                  stop=(["</rretl>"] if tool else []) + ["<|im_end|>", "<|endoftext|>", "<|im_start|>"],
                                   stop_token_ids=[151645, 151643], seed=1000 * s["i"] + idx + 7 * rnd)
                    for idx, s in enumerate(act)]
             outs = llm.generate([prompts[s["i"]] + s["text"] for s in act], sps, use_tqdm=False)
@@ -220,7 +220,7 @@ def sample(model_path, items, rds, k=2, max_total=3072, max_calls=3, temp=0.7, t
             it = items[s["i"]]
             res.append({"i": s["i"], "ok": TT.grade(it, s["text"]), "calls": s["calls"], "ntok": s["ntok"],
                         "ptr": any(tr and re.search(r"<rretl>[^<]*@\d", t) for t, tr in s["segs"]),
-                        "tool_ok": TT.tool_was_right(it, s["segs"])})
+                        "tool_ok": TT.tool_was_right(it, s["segs"]), "boxed": TT.last_boxed(s["text"].split("</think>")[-1])})
         example = example or (st[0]["text"][:3000] if st else "")
         allres += res
         if path:
@@ -305,3 +305,40 @@ def evaluate(model: str = "/cache/ckpt/sft12_ptr", k: int = 2, n_camel: int = 30
     print("eksempel:", R["example"][:2500])
     json.dump({"model": model, "res": out, "pointer_calls": R["pointer_calls"]},
               open(f"{RESULTS_DIR}/{time.strftime('%Y%m%d-%H%M%S')}_ptr_eval.json", "w"), indent=1, ensure_ascii=False)
+
+
+@app.local_entrypoint()
+def gate(model: str = "/cache/ckpt/sft12_ptr", k: int = 2, n_camel: int = 300, max_total: int = 3072):
+    """Som think_tool.gate: porten avgjøres før generering fra lesningens konfidens (low = ikke tilby verktøyet)."""
+    from collections import Counter
+    real, syn, syn_test, mm, mm_items, cot, lib, pool_syn, others = _data()
+    rds = TT._readings(real, syn, others, lib)
+    sets = TT._eval_sets(real, syn_test, mm, mm_items)
+    sets["camel holdt ute"] = sets["camel holdt ute"][:n_camel]
+    items = [it for v in sets.values() for it in v]
+    conf = [re.search(r"confidence: (\w+)", TT._tool_job((rds[it["text"]], it["text"], None))).group(1) for it in items]
+    tagn = model.rstrip("/").split("/")[-1]
+    rs_ = {it["text"]: rds[it["text"]] for it in items}
+    calls = {w: sample.spawn(model, items, rs_, k=k, max_total=max_total, tool=(w == "tool"), tag=f"ptrgate_{w}_{tagn}")
+             for w in ("tool", "notool")}
+    R = {w: c.get()["res"] for w, c in calls.items()}
+    out, start = {}, 0
+    policies = {"alltid verktøy": lambda c: True, "aldri verktøy": lambda c: False,
+                "port: verdi funnet (high/medium)": lambda c: c in ("high", "medium")}
+    for sname, v in sets.items():
+        idx = range(start, start + len(v)); start += len(v)
+        o = {"konfidens": dict(Counter(conf[i] for i in idx))}
+        for pn, f in policies.items():
+            rs = [r for w in ("tool", "notool") for r in R[w] if r["i"] in idx and f(conf[r["i"]]) == (w == "tool")]
+            o[pn] = f"{100 * sum(r['ok'] for r in rs) / len(rs):.1f} %"
+            if sname.startswith("MMLU"):
+                maj = 0
+                for i in idx:
+                    ri = [r for r in rs if r["i"] == i]
+                    b = Counter(r["boxed"] for r in ri if r["boxed"]).most_common(1)
+                    maj += any(r["ok"] for r in ri if b and r["boxed"] == b[0][0])
+                o[pn + ", flertall"] = f"{100 * maj / len(v):.1f} %"
+        out[sname] = o
+        print(sname, json.dumps(o, ensure_ascii=False), flush=True)
+    json.dump({"model": model, "res": out}, open(f"{RESULTS_DIR}/{time.strftime('%Y%m%d-%H%M%S')}_ptr_gate.json", "w"),
+              indent=1, ensure_ascii=False)

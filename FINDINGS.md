@@ -346,12 +346,49 @@ Accuracy per trace (k = 2), with the tool always offered:
   recovered in 46 % of traces, against about 5 % before. There is no cost where the tool helps.
 - **MMLU-Pro drops by 9.4 points when the tool is always offered.** The traces end with `\boxed{number}`, and the
   model calls the tool on 79 % of multiple-choice questions.
-- **Not yet measured:**
-  - The existing gate, which does not offer the tool on 192 of 200 MMLU questions because the reading has low
-    confidence. It would avoid most of this drop.
-  - Multiple-choice traces in training.
+- **The gate below removes this drop.**
+- **Not yet measured:** multiple-choice traces in training, and the gate on corrupted readings.
 
-  Both are needed before this is a model to publish.
+### 6.1 Gate: offer the tool only when the reading found a value
+
+The gate is decided before generation from the confidence of the reading. With low confidence the tool is not offered.
+This is a separate run from the table above (k = 2, honest readings), so the "always" numbers differ slightly.
+
+| Set | Model | Tool always | Tool never | **Gate** |
+|---|---|---|---|---|
+| Synthetic | sft11_tool | 84.8 % | 8.8 % | 84.8 % |
+| | **sft12_ptr** | 87.8 % | 7.2 % | **86.5 %** |
+| camel held out | sft11_tool | 31.7 % | 30.0 % | 31.0 % |
+| | **sft12_ptr** | 33.7 % | 30.2 % | **31.0 %** |
+| MMLU-Pro physics, per trace | sft11_tool | 32.2 % | 31.8 % | 32.2 % |
+| | **sft12_ptr** | 22.2 % | 31.2 % | **31.5 %** |
+| MMLU-Pro physics, majority | sft11_tool | 35.0 % | 37.5 % | 38.0 % |
+| | **sft12_ptr** | 26.5 % | 41.0 % | **41.0 %** |
+
+- **The gate restores MMLU-Pro by withholding the tool, not by making it useful there.** The reading has low
+  confidence on 193 of 200 questions, so the gated result is almost the same as never offering the tool.
+- **The cost is small elsewhere:** 1.3 points on synthetic problems and 2.7 on camel, compared with always offering
+  the tool.
+- **The majority numbers are noisy.** They use 2 samples on 200 questions. Per trace, the two gated models are level
+  (32.2 % and 31.5 %).
+
+### 6.2 Regression check without the tool
+
+pass@1, k = 4, 4096 thinking tokens:
+
+| Set | sft9_plan | sft11_tool | **sft12_ptr** |
+|---|---|---|---|
+| MATH-500 | 65.2 | 65.4 | **65.4** |
+| GSM8K | 78.4 | 79.2 | **77.6** |
+| MMLU-Pro physics | 40.2 | 39.5 | **39.8** |
+| HumanEval+ | 57.2 | 58.5 | **56.4** |
+| MBPP+ | 48.7 | 46.4 | **48.5** |
+| LiveCodeBench easy | 60.6 | 63.5 | **63.5** |
+| LiveCodeBench medium (26 problems) | 6.7 | 5.8 | **6.7** |
+| LiveCodeBench medium (66 problems) | 4.5 | 6.1 | **3.8** |
+
+There is no clear regression from `sft9_plan`. The differences are at most 3 points and go both ways. `sft12_ptr` is
+not published.
 
 ## 7. Lessons
 
@@ -382,4 +419,4 @@ All scripts run on [Modal](https://modal.com) with one H100. Each writes checkpo
 | `teacher_mc.py` (`--seed`, `--n-hold`, `--n-mmlu`, `--n-other`) | §4.2, §4.3 |
 | `teacher_onto.py`, `teacher_mem.py` | §4.4 |
 | `rfs_bind.py` (`--modes sup,soft,ste,rfs,srfs,anneal --epochs 400/2000`) | §5 |
-| `ptr_tool.py` (`gen`, then SFT, then `evaluate`) | §6 |
+| `ptr_tool.py` (`gen`, then SFT, then `evaluate` and `gate`) | §6 |
