@@ -160,8 +160,10 @@ The RFS surrogate passes the gradient of a hard `round()` as `(1 − k)/(1 + k)`
 `k = √2·π·A·cos(π(x − round x))` and `A = 0.184`. This is the first Fourier term of the triangle wave obtained by
 rotating `round` by 45°; `A = 0` gives the straight-through estimator (STE).
 
-For sense selection, `x = 0.5 + 0.99·tanh(margin / τ)`, where the margin is the gap to the best competing sense.
-`round(x)` is then 1 for the winner and 0 for the others.
+For sense selection, a committed choice has to sit on an integer so that the factor above is about 0.1. The runs in
+the table used `x = 0.5 + 0.99·tanh(margin / τ)`, which puts a committed choice near 1.49, where the factor is about
+0.95. `round(x)` is still 1 for the winner and 0 for the others. The corrected code uses
+`x = 0.5·(1 + tanh(margin / τ))`.
 
 | | RFS | STE |
 |---|---|---|
@@ -295,7 +297,9 @@ Answer accuracy within 3 %, mean ± s.d. over seeds:
 - **softmax×RFS is best or tied-best in every column, with low variance, while the choice stays hard and exact in the
   forward pass at all times.** That is what a symbolic tool needs.
 - With A = 0.184 the RFS factor is about 0.1 at the centre of a committed choice and 1 at the decision boundary. Settled
-  choices are barely pushed, and contested ones get the full gradient.
+  choices are barely pushed, and contested ones get the full gradient. The table above does not have that geometry:
+  its choice variable saturates near 1.49, so a settled choice got a factor of about 0.95. The rerun uses the
+  corrected variable.
 - The residual θ = x − round(x) that shapes the gradient is the same quantity rRETL stores to make rounding
   reversible.
 

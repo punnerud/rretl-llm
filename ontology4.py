@@ -150,7 +150,7 @@ def run(camel_eval, camel_train, common, model_path="/cache/ckpt/sft9_plan", tra
             return Cm[a + int(sc.argmax())]
         top2 = sc.topk(2).values
         other = torch.where(sc >= top2[0], top2[1], top2[0])
-        x = 0.5 + 0.99 * torch.tanh((sc - other) / tau)        # i (-0.49, 1.49): round gir 1 for vinneren, ellers 0
+        x = 0.5 * (1 + torch.tanh((sc - other) / tau))        # (0, 1): sikkert valg på 0 eller 1, faktor ca. 0,10
         h = rnd(x)
         return h @ Cm[a:b]
 

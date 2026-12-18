@@ -165,7 +165,7 @@ def run(items, allv, model_path="/cache/ckpt/sft9_plan", layers=(14, 28), seeds=
             elif mode in ("srfs", "anneal"):
                 top2 = S.topk(2, -1).values
                 other = torch.where(S >= top2[:, :1], top2[:, 1:2], top2[:, :1])
-                x = 0.5 + 0.99 * torch.tanh((S - other) / tau)
+                x = 0.5 * (1 + torch.tanh((S - other) / tau))  # (0, 1): sikkert valg på 0 eller 1
                 soft = torch.softmax(S / temp, -1)
                 if mode == "srfs":
                     # hardt forover; bakover softmax-gradienten skalert med RFS-faktoren (1-k)/(1+k) for hvert valg
@@ -180,7 +180,7 @@ def run(items, allv, model_path="/cache/ckpt/sft9_plan", layers=(14, 28), seeds=
             else:
                 top2 = S.topk(2, -1).values
                 other = torch.where(S >= top2[:, :1], top2[:, 1:2], top2[:, :1])
-                x = 0.5 + 0.99 * torch.tanh((S - other) / tau)
+                x = 0.5 * (1 + torch.tanh((S - other) / tau))  # (0, 1): sikkert valg på 0 eller 1
                 B = R.apply(x, 0.0 if mode == "ste" else C) if mode in ("ste", "rfs") else F.one_hot(S.argmax(-1), V + 1).float()
             lv = torch.zeros(n, V + 1, device="cuda").index_add(0, g, B * lx[:, None])     # log-verdi per variabel
             return lc + (P * lv).sum(-1)
