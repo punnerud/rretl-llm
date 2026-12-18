@@ -40,12 +40,15 @@ information being tested. Several apparent gains disappeared against their contr
    no better than edges taken from a random word.
 4. **Most "input-side" gains are style adaptation.** A plain learned prompt (soft prompt) gives nearly all of the gain
    on every domain. Without that control, an ontology result looked much better than it was.
-5. **For discrete choices trained by gradient, the RFS surrogate (round rotated 45° → triangle wave → first Fourier
-   term) beats a straight-through estimator.**
-   - **Sense selection:** out-of-distribution NLL is 2.275 vs 2.343.
-   - **Variable binding learned only from answer correctness:** 55 % vs 38 % of answers right.
-   - **Combined with a softmax gradient** (softmax×RFS), it matches or beats a plain softmax relaxation while the forward
-     choice stays hard and exact.
+5. **With a committed choice on an integer, RFS beats STE for sense selection and loses for variable binding.**
+   The first published tables used `x = 0.5 + 0.99·tanh(margin)`, which put a settled choice near 1.49 and made the
+   RFS factor about 0.95. The rerun uses `x = 0.5·(1 + tanh(margin))`, so a settled choice sits on 0 or 1 and the
+   factor is about 0.1.
+   - **Sense selection:** out-of-distribution NLL is 2.271 vs 2.318. It still does not beat fixed keys (2.255).
+     Letter accuracy is 25.0 % vs 25.5 %.
+   - **Variable binding, 2000 epochs, answer accuracy:** RFS 43.0 % vs STE 54.1 % when the quantities are named, and
+     14.7 % vs 26.4 % with units only. softmax×RFS is 44.0 % and 18.2 %. Plain softmax, not rerun, is 72.4 % and
+     38.4 %.
 6. **A pointer protocol makes the tool loop robust to wrong readings.** The model points at numbers (`m=@4`) and the
    system copies them. With a corrupted tool reading, accuracy rises from 4 % to 51 %.
 
@@ -110,15 +113,17 @@ All variants are trained the same way (2000 camel problems, frozen model). Lower
 | One vector per word + projection of the chosen sense | 0.645 | **2.255** |
 | Control: same projection, word's own vector instead of the sense | 0.628 | 2.358 |
 | Control: original text + learned soft prompt | **0.578** | **2.155** |
-| Sense choice trained with RFS (hard forward, surrogate backward) | 0.617 | 2.275 |
-| Sense choice trained with STE | 0.621 | 2.343 |
+| Sense choice trained with RFS, corrected geometry | 0.618 | 2.271 (25.0 %) |
+| Sense choice trained with STE, same geometry | 0.652 | 2.318 (25.5 %) |
 
 **Findings:**
 - **Camel:** the gain is style adaptation. The soft prompt is best, and the projection without senses is as good as
   the projection with them.
 - **Out of distribution:** the senses carry information. With the same projection, MMLU-Pro NLL is 2.255 with senses
   and 2.358 without, and the version without senses is no better than plain lookup.
-- **Trained selection:** RFS beats STE clearly (2.275 vs 2.343). It does not beat the fixed keys.
+- **Trained selection, rerun:** RFS still beats STE (camel 0.618 vs 0.652, MMLU-Pro 2.271 vs 2.318). The gap out of
+  distribution is smaller than in the first run (2.275 vs 2.343). RFS does not beat the fixed keys there (2.271 vs
+  2.255), and the letter accuracy does not follow the NLL.
 
 ### 2.2 Mixed domains, senses on top of the original text (`ontology3.py`)
 
@@ -129,13 +134,15 @@ Training on a mix of physics, GSM8K, Dolly and MBPP (2174 items). Values are NLL
 | Original text | 0.837 | 0.987 | 2.227 | 2.384 (23.0 %) | 1.939 (37.7 %) |
 | Soft prompt | 0.641 | 0.554 | 1.801 | 2.210 (23.0 %) | **1.840** (32.3 %) |
 | **Soft prompt + sense vector on each word's first token** | **0.626** | **0.551** | **1.786** | **2.206** (25.0 %) | 1.855 (36.7 %) |
-| Soft prompt + sense, choice trained with RFS | 0.631 | 0.555 | 1.790 | 2.202 (22.5 %) | 1.901 (32.7 %) |
-| One vector per word + sense (RFS) | 0.727 | 0.685 | 2.153 | 2.460 (17.5 %) | 2.164 (28.7 %) |
+| Soft prompt + sense, choice trained with RFS, corrected | 0.636 | 0.560 | 1.798 | 2.258 (21.0 %) | 1.918 (31.7 %) |
+| One vector per word + sense (RFS), corrected | 0.682 | 0.652 | 2.115 | 2.429 (20.0 %) | 2.138 (29.0 %) |
 
 **Findings:**
 - The soft prompt gives nearly all of the gain.
 - Senses add a small, consistent gain in distribution (about 0.015 NLL) and none out of distribution.
-- The original text must be kept: replacing it with one vector per word still hurts.
+- The original text must be kept: replacing it with one vector per word still hurts. The corrected RFS run moved that
+  row a little (camel 0.727 → 0.682) and the soft-prompt row a little the other way. Neither catches the fixed
+  senses.
 
 ### 2.3 Typed relations in the ontology graph (`ontology4.py`) — negative
 
@@ -147,12 +154,13 @@ Training on a mix of physics, GSM8K, Dolly and MBPP (2174 items). Values are NLL
 | Variant | camel | GSM8K | Dolly | MMLU-Pro physics | MMLU-Pro other |
 |---|---|---|---|---|---|
 | Soft prompt + senses (from §2.2) | **0.626** | **0.551** | **1.786** | **2.206** | **1.855** |
-| + typed relations | 0.641 | 0.569 | 1.819 | 2.466 | 2.188 |
-| + untyped relations | 0.652 | 0.580 | 1.829 | 2.306 | 2.047 |
-| + typed edges of a random other word | 0.650 | 0.569 | 1.817 | 2.304 | 1.939 |
+| + typed relations, corrected | 0.632 | 0.548 | 1.816 | 2.299 (21 %) | 2.043 (28 %) |
+| + untyped relations, corrected | 0.636 | 0.562 | 1.811 | 2.299 (20 %) | 1.940 (32 %) |
+| + typed edges of a random other word, corrected | 0.642 | 0.554 | 1.793 | 2.292 (19 %) | 1.991 (32 %) |
 
-Relations make every set worse, and real edges do no better than random ones in distribution. The model does not use
-the relation content. The extra capacity only fits the training mix.
+Retrained with the corrected choice. Relations still do not help. Real edges are no better than random edges out of
+distribution, and every relation row is worse than the soft prompt plus senses on MMLU. The damage is smaller than
+in the first run (physics 2.466 → 2.299). The model does not use the relation content.
 
 ## 3. RFS vs STE for discrete selection
 
@@ -160,19 +168,20 @@ The RFS surrogate passes the gradient of a hard `round()` as `(1 − k)/(1 + k)`
 `k = √2·π·A·cos(π(x − round x))` and `A = 0.184`. This is the first Fourier term of the triangle wave obtained by
 rotating `round` by 45°; `A = 0` gives the straight-through estimator (STE).
 
-For sense selection, a committed choice has to sit on an integer so that the factor above is about 0.1. The runs in
-the table used `x = 0.5 + 0.99·tanh(margin / τ)`, which puts a committed choice near 1.49, where the factor is about
-0.95. `round(x)` is still 1 for the winner and 0 for the others. The corrected code uses
-`x = 0.5·(1 + tanh(margin / τ))`.
+For sense selection the corrected code uses `x = 0.5·(1 + tanh(margin / τ))`. A committed choice then sits on 0 or
+1, where the factor is about 0.1, and a contested choice sits near 0.5, where the factor is 1. `round(x)` is 1 for
+the winner and 0 for the others.
 
 | | RFS | STE |
 |---|---|---|
-| camel NLL | 0.617 | 0.621 |
-| MMLU-Pro physics NLL (out of distribution) | **2.275** | 2.343 |
+| camel NLL | **0.618** | 0.652 |
+| MMLU-Pro physics NLL (out of distribution) | **2.271** | 2.318 |
+| MMLU-Pro physics, letter accuracy | 25.0 % | 25.5 % |
 
-Both changed about half of the selections relative to the fixed keys. STE lost almost all of the out-of-distribution
-gain; RFS kept most of it. This is a single run. Earlier RFS-vs-STE results (arithmetic, quantisation, integer
-flows) are in README §2.
+Both changed about half of the selections relative to the fixed keys (3744 and 3830 of 6421). RFS keeps more of the
+out-of-distribution NLL than STE. It does not beat the fixed keys (2.255), and the letter accuracy does not follow
+the NLL. This is a single run. The first run, with the choice near 1.49, was 2.275 vs 2.343. Earlier RFS-vs-STE
+results (arithmetic, quantisation, integer flows) are in README §2.
 
 ## 4. Knowledge from a larger model
 
@@ -275,14 +284,17 @@ through a hard choice. That is the step where the tool loop was weakest.
 
 Answer accuracy within 3 %, mean ± s.d. over seeds:
 
-| Method | names, 400 ep. | names, 2000 ep. | units, 400 ep. | units, 2000 ep. |
-|---|---|---|---|---|
-| Supervised (uses labels) | 100 | 100 | 49.1 | 47.9 |
-| Softmax relaxation | 51.1 ± 5.9 | 72.4 ± 3.4 | 26.5 ± 7.1 | 38.4 ± 6.1 |
-| STE | 37.7 ± 11.8 | 55.7 ± 3.5 | 22.6 ± 3.4 | 24.2 ± 1.9 |
-| RFS | 55.1 ± 1.9 | 70.1 ± 10.9 | 28.0 ± 6.4 | 33.5 ± 8.2 |
-| **softmax×RFS** | **55.0 ± 3.1** | **73.6 ± 3.7** | **33.2 ± 4.0** | **40.2 ± 4.1** |
-| Soft → hard with RFS | 48.5 ± 5.9 | **74.2 ± 1.3** | 24.8 ± 3.6 | 36.3 ± 2.9 |
+The 2000-epoch rows for STE, RFS, softmax×RFS and soft→hard were rerun with the corrected choice. Supervised and
+softmax do not use `round()` and were not rerun. The 400-epoch comparison was not repeated.
+
+| Method | names, 2000 ep. | units, 2000 ep. |
+|---|---|---|
+| Supervised (uses labels, not rerun) | 100 | 47.9 |
+| Softmax relaxation (not rerun) | 72.4 ± 3.4 | 38.4 ± 6.1 |
+| STE | 54.1 ± 7.1 | 26.4 ± 3.3 |
+| RFS | 43.0 ± 1.0 | 14.7 ± 2.9 |
+| softmax×RFS | 44.0 ± 11.9 | 18.2 ± 8.2 |
+| Soft → hard with RFS | 58.9 ± 5.6 | 34.7 ± 3.3 |
 
 **The variants:**
 - **softmax×RFS:** a hard one-hot choice forward. Backward, the softmax gradient is scaled per option by the RFS factor
@@ -292,14 +304,13 @@ Answer accuracy within 3 %, mean ± s.d. over seeds:
   60 % of training.
 
 **Findings:**
-- The binding can be learned without labels.
-- RFS clearly beats STE. It learns fastest early, but plain softmax catches up with long training.
-- **softmax×RFS is best or tied-best in every column, with low variance, while the choice stays hard and exact in the
-  forward pass at all times.** That is what a symbolic tool needs.
-- With A = 0.184 the RFS factor is about 0.1 at the centre of a committed choice and 1 at the decision boundary. Settled
-  choices are barely pushed, and contested ones get the full gradient. The table above does not have that geometry:
-  its choice variable saturates near 1.49, so a settled choice got a factor of about 0.95. The rerun uses the
-  corrected variable.
+- The binding can be learned without labels. Plain softmax is the best of the methods that do not see the labels.
+- With the factor at 0.1 on a settled choice, RFS and softmax×RFS lose to STE. Damping an already taken choice stops
+  the learning early. The first run had the opposite result because a settled choice sat near 1.49 and the factor
+  was about 0.95, so the update was almost a straight-through gradient.
+- Soft → hard keeps more of the softmax result than a hard choice from the first step, and still trails plain softmax.
+- With A = 0.184 the RFS factor is about 0.1 at the centre of a committed choice and 1 at the decision boundary. That
+  is the geometry of the table above.
 - The residual θ = x − round(x) that shapes the gradient is the same quantity rRETL stores to make rounding
   reversible.
 
